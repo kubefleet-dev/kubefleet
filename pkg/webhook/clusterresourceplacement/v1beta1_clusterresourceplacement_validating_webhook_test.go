@@ -196,11 +196,14 @@ func TestHandle(t *testing.T) {
 			Finalizers: []string{placementv1beta1.PlacementCleanupFinalizer},
 		},
 		Spec: placementv1beta1.PlacementSpec{
+			Policy: &placementv1beta1.PlacementPolicy{
+				PlacementType: placementv1beta1.PickAllPlacementType,
+			},
 			ResourceSelectors: []placementv1beta1.ResourceSelectorTerm{resourceSelector},
 			Strategy: placementv1beta1.RolloutStrategy{
 				Type: placementv1beta1.RollingUpdateRolloutStrategyType,
 				RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-					MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
+					MaxUnavailable: &intstr.IntOrString{Type: intstr.Int, IntVal: -1},
 				},
 			},
 		},
@@ -419,7 +422,7 @@ func TestHandle(t *testing.T) {
 			resourceValidator: clusterResourcePlacementValidator{
 				decoder: decoder,
 			},
-			wantResponse: admission.Denied(fmt.Sprintf(validator.DenyUpdateOldInvalidFmt, "CRP", errString)),
+			wantResponse: admission.Denied(fmt.Sprintf(validator.DenyCreateUpdateInvalidFmt, "CRP", errString)),
 		},
 		"allow CRP update - invalid old CRP, invalid new CRP is deleting, finalizer not removed": {
 			req: admission.Request{
@@ -477,9 +480,9 @@ func TestHandle(t *testing.T) {
 			resourceValidator: clusterResourcePlacementValidator{
 				decoder: decoder,
 			},
-			wantResponse: admission.Denied(fmt.Sprintf(validator.DenyUpdateOldInvalidFmt, "CRP", errString)),
+			wantResponse: admission.Denied(fmt.Sprintf(validator.DenyCreateUpdateInvalidFmt, "CRP", errString)),
 		},
-		"deny CRP update - invalid old CRP, valid new CRP, spec updated": {
+		"allow CRP update - invalid old CRP, valid new CRP, spec updated": {
 			req: admission.Request{
 				AdmissionRequest: admissionv1.AdmissionRequest{
 					Name: "test-crp",
@@ -506,7 +509,36 @@ func TestHandle(t *testing.T) {
 			resourceValidator: clusterResourcePlacementValidator{
 				decoder: decoder,
 			},
-			wantResponse: admission.Denied(fmt.Sprintf(validator.DenyUpdateOldInvalidFmt, "CRP", errString)),
+			wantResponse: admission.Allowed(fmt.Sprintf(validator.AllowModifyFmt, "CRP")),
+		},
+		"deny CRP update - invalid old CRP, valid new CRP, placement type updated": {
+			req: admission.Request{
+				AdmissionRequest: admissionv1.AdmissionRequest{
+					Name: "test-crp",
+					OldObject: runtime.RawExtension{
+						Raw:    invalidCRPObjectBytes,
+						Object: invalidCRPObject,
+					},
+					Object: runtime.RawExtension{
+						Raw:    updatedPlacementTypeCRPObjectBytes,
+						Object: updatedPlacementTypeCRPObject,
+					},
+					UserInfo: authenticationv1.UserInfo{
+						Username: "test-user",
+						Groups:   []string{"system:masters"},
+					},
+					RequestKind: &utils.ClusterResourcePlacementMetaGVK,
+					Operation:   admissionv1.Update,
+				},
+			},
+			resourceInformer: &testinformer.FakeManager{
+				APIResources:            map[schema.GroupVersionKind]bool{utils.ClusterRoleGVK: true},
+				IsClusterScopedResource: true,
+			},
+			resourceValidator: clusterResourcePlacementValidator{
+				decoder: decoder,
+			},
+			wantResponse: admission.Denied("placement type is immutable"),
 		},
 		"deny CRP update - valid old CRP, invalid new CRP, spec updated": {
 			req: admission.Request{
