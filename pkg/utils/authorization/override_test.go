@@ -391,6 +391,8 @@ func TestOverrideResolve(t *testing.T) {
 		},
 		{name: "RO cannot select cluster-scoped kind", override: resourceOverride(clusterRoleGVK), wantErr: true, wantInvalid: true},
 		{name: "CRO cannot directly select namespaced kind", override: clusterOverride(configGVK), wantErr: true, wantInvalid: true},
+		{name: "RO selects unserved kind", override: resourceOverride(corev1.SchemeGroupVersion.WithKind("Unknown")), wantErr: true, wantInvalid: true},
+		{name: "CRO selects unserved version", override: clusterOverride(rbacv1.SchemeGroupVersion.WithKind(clusterRoleKind).GroupKind().WithVersion("v999")), wantErr: true, wantInvalid: true},
 		{name: "selector mapping error", override: resourceOverride(configGVK), mappingErr: dependencyErr, wantErr: true},
 		{name: "namespace expansion error", override: clusterOverride(namespaceGVK), expansionErr: dependencyErr, wantErr: true},
 		{name: "unsupported object", override: &corev1.ConfigMap{}, wantErr: true},
@@ -416,6 +418,13 @@ func TestOverrideResolve(t *testing.T) {
 				var invalidErr invalidOverrideError
 				if gotInvalid := errors.As(err, &invalidErr); gotInvalid != tt.wantInvalid {
 					t.Errorf("resolve() invalid error = %t, want %t", gotInvalid, tt.wantInvalid)
+				}
+				wantDecision := DecisionIndeterminate
+				if tt.wantInvalid {
+					wantDecision = DecisionInvalid
+				}
+				if result := overrideErrorResult(err); result.Decision != wantDecision {
+					t.Errorf("overrideErrorResult() decision = %v, want %v", result.Decision, wantDecision)
 				}
 				if (tt.mappingErr != nil || tt.expansionErr != nil) && !errors.Is(err, dependencyErr) {
 					t.Errorf("resolve() error = %v, want %v", err, dependencyErr)

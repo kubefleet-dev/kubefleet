@@ -160,6 +160,9 @@ func (a *OverrideAuthorizer) resolve(override client.Object) ([]overrideTarget, 
 	for _, selector := range selectors {
 		gvk := selectorGVK(selector)
 		mapping, err := a.restMapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+		if meta.IsNoMatchError(err) {
+			return nil, nil, invalidOverrideError(fmt.Sprintf("failed to resolve override selector %s: %v", gvk, err))
+		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to resolve override selector %s: %w", gvk, err)
 		}
