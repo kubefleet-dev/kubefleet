@@ -34,6 +34,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	kfrolloutv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/rollout/v1alpha1"
 	"github.com/kubefleet-dev/kubefleet/test/e2e/framework"
@@ -607,7 +608,7 @@ func placementPolicyClaimActual(key types.NamespacedName, wantTerms []kfplacemen
 	if key.Namespace == "" {
 		kind = kfplacementv1alpha1.ClusterPlacementPolicyKind
 	}
-	wantSpec := kfplacementv1alpha1.ClusterClaimSpec{
+	wantSpec := kfclusterv1alpha1.ClusterClaimSpec{
 		PlacementPolicyRef: &kfplacementv1alpha1.ObjectReference{
 			APIGroup:   kfplacementv1alpha1.GroupVersion.Group,
 			APIVersion: kfplacementv1alpha1.GroupVersion.Version,

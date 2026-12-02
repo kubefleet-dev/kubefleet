@@ -45,6 +45,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	placementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	rolloutv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/rollout/v1alpha1"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/informer"
@@ -154,6 +155,7 @@ var _ = BeforeSuite(func() {
 	By("Setting up the scheme")
 	Expect(clusterv1beta1.AddToScheme(scheme.Scheme)).Should(Succeed())
 	Expect(placementv1alpha1.AddToScheme(scheme.Scheme)).Should(Succeed())
+	Expect(kfclusterv1alpha1.AddToScheme(scheme.Scheme)).Should(Succeed())
 	Expect(rolloutv1alpha1.AddToScheme(scheme.Scheme)).Should(Succeed())
 
 	By("Setting up the controller manager")

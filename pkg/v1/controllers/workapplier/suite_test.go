@@ -46,6 +46,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	placementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/parallelizer"
 	"github.com/kubefleet-dev/kubefleet/pkg/v1/utils/fieldindexers"
@@ -210,6 +211,7 @@ var _ = BeforeSuite(func() {
 	Expect(memberCfg1).ToNot(BeNil())
 
 	Expect(placementv1alpha1.AddToScheme(scheme.Scheme)).To(Succeed())
+	Expect(kfclusterv1alpha1.AddToScheme(scheme.Scheme)).To(Succeed())
 	Expect(testv1alpha1.AddToScheme(scheme.Scheme)).To(Succeed())
 
 	By("Building the K8s clients")

@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/sets"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	kfrolloutv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/rollout/v1alpha1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
@@ -641,6 +642,12 @@ func TestAllowsGVK(t *testing.T) {
 			name:    "baseline checker denies the placement policy API group",
 			checker: Baseline(nil),
 			gvk:     kfplacementv1alpha1.GroupVersion.WithKind(kfplacementv1alpha1.PlacementPolicyKind),
+			want:    false,
+		},
+		{
+			name:    "baseline checker denies the cluster claim API group",
+			checker: Baseline(nil),
+			gvk:     kfclusterv1alpha1.GroupVersion.WithKind(kfclusterv1alpha1.ClusterClaimKind),
 			want:    false,
 		},
 		{

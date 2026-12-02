@@ -22,16 +22,17 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	placementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 )
 
 var _ = Describe("Test ClusterClaim API validation", func() {
 	It("should deny unsetting clusterSelectorTerms", func() {
-		clusterClaim := &placementv1alpha1.ClusterClaim{
+		clusterClaim := &kfclusterv1alpha1.ClusterClaim{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: "cluster-claim-selector-terms-immutability",
 			},
-			Spec: placementv1alpha1.ClusterClaimSpec{
+			Spec: kfclusterv1alpha1.ClusterClaimSpec{
 				PlacementPolicyRef: &placementv1alpha1.ObjectReference{
 					Name:       "test-placement-policy",
 					APIVersion: placementv1alpha1.GroupVersion.Version,

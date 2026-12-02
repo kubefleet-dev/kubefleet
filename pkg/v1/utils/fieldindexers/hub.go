@@ -24,6 +24,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	placementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/errors"
 )
@@ -164,7 +165,7 @@ var (
 	}
 
 	clusterClaimOwnedByPlacementPolicyFieldExtractor fieldValueExtractor = func(obj client.Object) ([]string, error) {
-		claim, ok := obj.(*placementv1alpha1.ClusterClaim)
+		claim, ok := obj.(*kfclusterv1alpha1.ClusterClaim)
 		if !ok || claim.Spec.PlacementPolicyRef == nil {
 			wrappedErr := errors.NewUnexpectedError(nil, "object is not a cluster claim with a placement policy reference")
 			return nil, wrappedErr
@@ -249,7 +250,7 @@ func SetupWithHubAgentControllerManager(ctx context.Context, mgr ctrl.Manager) e
 	}
 
 	if err := indexCompositeField(ctx, fieldIdxer,
-		&placementv1alpha1.ClusterClaim{},
+		&kfclusterv1alpha1.ClusterClaim{},
 		ClusterClaimOwnedByPlacementPolicyCustomFieldName, clusterClaimOwnedByPlacementPolicyFieldExtractor,
 	); err != nil {
 		return errors.Wraps(err, "failed to set up cluster claim owner placement policy field index")

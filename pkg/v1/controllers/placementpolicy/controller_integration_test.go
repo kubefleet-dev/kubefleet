@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 )
 
@@ -148,7 +149,7 @@ var _ = Describe("placement policy scheduling status", Ordered, func() {
 			g.Expect(policies.Items).Should(BeEmpty())
 			g.Expect(k8sClient.List(ctx, clusterPolicies)).Should(Succeed())
 			g.Expect(clusterPolicies.Items).Should(BeEmpty())
-			claims := &kfplacementv1alpha1.ClusterClaimList{}
+			claims := &kfclusterv1alpha1.ClusterClaimList{}
 			g.Expect(k8sClient.List(ctx, claims)).Should(Succeed())
 			g.Expect(claims.Items).Should(BeEmpty())
 		}, eventuallyTimeout, pollInterval).Should(Succeed())

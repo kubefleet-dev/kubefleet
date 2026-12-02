@@ -42,6 +42,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	placementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 	"github.com/kubefleet-dev/kubefleet/pkg/v1/utils/fieldindexers"
@@ -124,6 +125,7 @@ var _ = BeforeSuite(func() {
 
 	By("Setting up the scheme")
 	Expect(placementv1alpha1.AddToScheme(scheme.Scheme)).Should(Succeed())
+	Expect(kfclusterv1alpha1.AddToScheme(scheme.Scheme)).Should(Succeed())
 
 	By("Starting the controller manager")
 	mgr, err = ctrl.NewManager(hubCfg, ctrl.Options{
