@@ -235,10 +235,53 @@ package demonstrating the current behavior.
   synthesized "all clusters" selector inherits the API's `AddClusterClaim`
   default, so a bare policy facing an empty fleet still signals that a
   cluster is needed rather than silently waiting forever.
-- **The FEP's eligible-keys allowlist is not implemented yet** (same status
-  as the per-fleet concurrency limit): the only opt-out today is the
-  per-selector `whenUnfulfilled: KeepSearching`. Both belong to the config
-  surface the FEP describes in prose only.
+- **A claim needs a class, and the provider judges the selector.** A claim
+  goes to the `ClusterProviderClass` the policy names, else the fleet's single
+  default class; a policy with no resolvable class gets no claim at all. The
+  `Scheduled` condition keeps its binary reason and says why in its message,
+  and a `ClusterClaimNotIssued` warning event is raised, so the condition
+  contract the FEP defines is unchanged. Both fire only when some selector
+  actually wants a claim: a satisfied policy, or one whose selectors all
+  `KeepSearching`, reports nothing in a fleet with no classes. KubeFleet does
+  not check a selector's terms against the class before issuing a claim: a
+  provider is responsible for refusing a claim whose selector it cannot act
+  on, by failing the claim with a message; the claim is then held or retried
+  per the class's failure policy. The per-fleet concurrency limit remains a
+  config surface for the terminal-state unit.
+- **The class gates issuing, never keeping.** A claim that is outstanding
+  stays wanted while its selector is unfulfilled and its terms unchanged, even
+  if the policy resolves to no class for the moment (the class was deleted, or
+  two classes are marked default while an admin moves the annotation).
+  Withdrawing there would tear down provisioning in flight for a transient
+  admin state. The one exception is a class that resolves to a *different*
+  class, below.
+- **A deleted class stays until providers let go of it.** A provider needs
+  the class to clean up a claim, so the class gets the
+  `cluster.kubefleet.dev/class-in-use` finalizer before its first claim is
+  created, and a small controller removes it once the class is
+  deleted and no claim of it carries the provider's finalizer. Meanwhile the
+  class counts as gone: no claim of it is issued, approved, or accepted. A
+  claim no provider accepted does not keep the class; a terminal claim that
+  its provider still holds does, until an administrator deletes the claim.
+- **Automatic approval is re-asserted, not only stamped.** `Approved` is a
+  second write after the create, so a controller stopped between the two
+  would leave a claim that no provider may act on and that, being
+  unapproved, never expires; every reconcile of a kept claim of an
+  `Automatic` class with no `Approved` entry stamps it, in the same status
+  write as the freshness marker so a conflict on one cannot strand the
+  other. A claim already carrying an entry -- an approver's, or a denial --
+  is left alone. Flipping a class from `Manual` to `Automatic` therefore
+  approves every kept claim of it that no approver has ruled on yet.
+- **A class change replaces the claim** the way a term change does: the
+  class is part of what makes an outstanding claim still wanted, since the
+  claim is stamped with it and providers filter on the stamp. The same holds
+  for a policy that is deleted and recreated by `annotationplacement`: the
+  regenerated policy starts without a class or a claim limit, which the sync
+  otherwise preserves on an existing policy.
+- **The controller watches `ClusterProviderClass`**, so the hub's cache must
+  be able to list it: the hub agent checks that the CRD is installed before
+  it starts the placement policy controllers, and its ClusterRole can list
+  and update the classes.
 
 ## How a claim records the policy that owns it
 
@@ -267,13 +310,13 @@ retry forever, with the policy silently never getting a claim.
   that policy in `Terminating` and leaves its claims in place until the
   controller runs again, at which point reconciliation resumes and completes
   the cleanup. This mirrors the existing behavior of the staged update run
-  APIs and their finalizer; the integration PR that wires the controller in
-  should document it on the enabling flag and in the chart README rather than
-  work around it, since removing a finalizer without a controller to withdraw
-  the claims would orphan them instead.
-- **Not wired into the hub agent yet.** The controller is dormant code until
-  the integration PR adds the flag, scheme registration, RBAC, and the chart
-  CRDs; its kind e2e is parked at `parked/fep0001-placement-policy-e2e`.
+  APIs and their finalizer. It belongs in the docs of the enabling flag and the
+  chart README rather than in a workaround, since removing a finalizer without
+  a controller to withdraw the claims would orphan them instead. A class that
+  ever had a claim carries a finalizer of this controller too, and parks the
+  same way.
+- **The hub agent runs the controller** when `--enable-placement-policy-apis`
+  is set; its kind e2e is `test/e2e/placement_policy_test.go`.
 - **Restarting the hub agent mid-flow is safe**: claim creation is
   get-or-create on a deterministic name, and the finalizer is added before the
   first claim exists, so no window can orphan a claim.
