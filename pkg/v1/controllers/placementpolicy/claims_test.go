@@ -24,6 +24,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -195,12 +196,79 @@ func TestDesiredClaims(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := desiredClaims(policy, tc.outcomes)
+			got, _ := desiredClaims(policy, tc.outcomes, openClass(), "")
 			// The outcome field is a pointer back into tc.outcomes that carries no identity of its
-			// own to assert here; the name/terms selection is what this test pins. Its wiring is
-			// exercised by TestClaimReadyToRotate and the integration tests.
-			if diff := cmp.Diff(got, tc.want, cmp.AllowUnexported(desiredClaim{}), cmpopts.IgnoreFields(desiredClaim{}, "outcome")); diff != "" {
+			// own to assert here, and the class is the same open class for every case; the
+			// name/terms selection is what this test pins. Their wiring is exercised by
+			// TestClaimReadyToRotate, TestDesiredClaimsNoClass, and the integration tests.
+			if diff := cmp.Diff(got, tc.want, cmp.AllowUnexported(desiredClaim{}), cmpopts.IgnoreFields(desiredClaim{}, "outcome", "class")); diff != "" {
 				t.Errorf("desiredClaims(%v) mismatch (-got, +want):\n%s", tc.outcomes, diff)
+			}
+		})
+	}
+}
+
+func TestClaimStillWanted(t *testing.T) {
+	terms := func(region string) []kfplacementv1alpha1.ClusterLabelAndPropertySelectorTerm {
+		return []kfplacementv1alpha1.ClusterLabelAndPropertySelectorTerm{{MatchLabels: map[string]string{regionLabel: region}}}
+	}
+	claimOf := func(region, class string) *kfclusterv1alpha1.ClusterClaim {
+		return &kfclusterv1alpha1.ClusterClaim{Spec: kfclusterv1alpha1.ClusterClaimSpec{ClusterSelectorTerms: terms(region), ClusterProviderClassName: class}}
+	}
+	standard := classNamed("standard")
+	testCases := []struct {
+		name  string
+		claim *kfclusterv1alpha1.ClusterClaim
+		want  desiredClaim
+		kept  bool
+	}{
+		{name: "same terms and class", claim: claimOf("eastus", "standard"), want: desiredClaim{terms: terms("eastus"), class: standard}, kept: true},
+		{name: "terms changed", claim: claimOf("eastus", "standard"), want: desiredClaim{terms: terms("westus"), class: standard}, kept: false},
+		{name: "class changed", claim: claimOf("eastus", "legacy"), want: desiredClaim{terms: terms("eastus"), class: standard}, kept: false},
+		{name: "no class resolves: the stamp is not judged", claim: claimOf("eastus", "standard"), want: desiredClaim{terms: terms("eastus"), blocked: "no class"}, kept: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := claimStillWanted(tc.claim, tc.want); got != tc.kept {
+				t.Errorf("claimStillWanted(%v, %v) = %t, want %t", tc.claim.Spec, tc.want, got, tc.kept)
+			}
+		})
+	}
+}
+
+func TestApproveAutomatically(t *testing.T) {
+	classWithApproval := func(mode kfclusterv1alpha1.ClusterClaimApprovalMode) *kfclusterv1alpha1.ClusterProviderClass {
+		class := classNamed("auto")
+		class.Spec.ApprovalMode = mode
+		return class
+	}
+	claimWith := func(conditions ...metav1.Condition) *kfclusterv1alpha1.ClusterClaim {
+		return &kfclusterv1alpha1.ClusterClaim{Status: kfclusterv1alpha1.ClusterClaimStatus{Conditions: conditions}}
+	}
+	denied := metav1.Condition{Type: kfclusterv1alpha1.ClusterClaimCondTypeApproved, Status: metav1.ConditionFalse, Reason: kfclusterv1alpha1.ClusterClaimApprovedCondReasonDenied}
+	testCases := []struct {
+		name        string
+		claim       *kfclusterv1alpha1.ClusterClaim
+		class       *kfclusterv1alpha1.ClusterProviderClass
+		wantChanged bool
+		wantReason  string
+	}{
+		{name: "automatic class stamps the approval", claim: claimWith(), class: classWithApproval(kfclusterv1alpha1.ClusterClaimApprovalModeAutomatic), wantChanged: true, wantReason: kfclusterv1alpha1.ClusterClaimApprovedCondReasonAutomaticallyApproved},
+		{name: "manual class leaves it to an approver", claim: claimWith(), class: classWithApproval(kfclusterv1alpha1.ClusterClaimApprovalModeManual), wantChanged: false},
+		{name: "no class resolves", claim: claimWith(), class: nil, wantChanged: false},
+		{name: "an existing entry is never overwritten", claim: claimWith(denied), class: classWithApproval(kfclusterv1alpha1.ClusterClaimApprovalModeAutomatic), wantChanged: false, wantReason: kfclusterv1alpha1.ClusterClaimApprovedCondReasonDenied},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := approveAutomatically(tc.claim, tc.class); got != tc.wantChanged {
+				t.Errorf("approveAutomatically() = %t, want %t", got, tc.wantChanged)
+			}
+			gotReason := ""
+			if cond := meta.FindStatusCondition(tc.claim.Status.Conditions, kfclusterv1alpha1.ClusterClaimCondTypeApproved); cond != nil {
+				gotReason = cond.Reason
+			}
+			if gotReason != tc.wantReason {
+				t.Errorf("approveAutomatically() left Approved reason %q, want %q", gotReason, tc.wantReason)
 			}
 		})
 	}
@@ -358,7 +426,8 @@ func TestReconcileClaimsNameOccupied(t *testing.T) {
 			}
 			// The API server holds the occupant; the cache has yet to see it, so both its list and
 			// a cached read come back without it.
-			apiServer := fake.NewClientBuilder().WithScheme(scheme).WithObjects(policy, occupant).Build()
+			class := openClass()
+			apiServer := fake.NewClientBuilder().WithScheme(scheme).WithObjects(policy, class, occupant).Build()
 			cache := interceptor.NewClient(apiServer, interceptor.Funcs{
 				List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 					if _, isClaims := list.(*kfclusterv1alpha1.ClusterClaimList); isClaims {
@@ -374,8 +443,9 @@ func TestReconcileClaimsNameOccupied(t *testing.T) {
 				},
 			})
 
-			r := NewReconciler(cache, apiServer, snapshotStub{})
-			outstanding, err := r.reconcileClaims(context.Background(), policy, outcomes, metav1.Time{})
+			r := NewReconciler(cache, apiServer, snapshotStub{}, nil)
+			wanted, _ := desiredClaims(policy, outcomes, class, "")
+			outstanding, err := r.reconcileClaims(context.Background(), policy, wanted, metav1.Time{})
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("reconcileClaims() = %v, want error %t", err, tc.wantErr)
 			}
@@ -433,8 +503,8 @@ func TestReconcileClaimsCountsClaimsTheCacheHasYetToShow(t *testing.T) {
 		{counts: resolvedCounts{desired: 1, minimum: 1}, terms: []kfplacementv1alpha1.ClusterLabelAndPropertySelectorTerm{{MatchLabels: map[string]string{regionLabel: "westus"}}}, whenUnfulfilled: kfplacementv1alpha1.WhenUnfulfilledOptionAddClusterClaim},
 	}
 
-	r := NewReconciler(cache, apiServer, snapshotStub{})
-	outstanding, err := r.reconcileClaims(context.Background(), policy, outcomes, metav1.Time{})
+	r := NewReconciler(cache, apiServer, snapshotStub{}, nil)
+	outstanding, err := r.reconcileClaims(context.Background(), policy, wantedWithOpenClass(policy, outcomes), metav1.Time{})
 	if err != nil {
 		t.Fatalf("reconcileClaims() = %v, want no error", err)
 	}
@@ -443,6 +513,50 @@ func TestReconcileClaimsCountsClaimsTheCacheHasYetToShow(t *testing.T) {
 	}
 	if err := apiServer.Get(context.Background(), client.ObjectKey{Name: claimName(policy, 1)}, &kfclusterv1alpha1.ClusterClaim{}); !apierrors.IsNotFound(err) {
 		t.Errorf("Get(selector 1's claim) = %v, want NotFound: a second claim would exceed the budget of one", err)
+	}
+}
+
+// TestReconcileClaimsProtectsClassOfKeptClaim pins that a claim the policy keeps protects its class:
+// a class deleted while no provider held the claim, and created again under the name, has no in-use
+// finalizer, and must get it back before a provider can take the claim.
+func TestReconcileClaimsProtectsClassOfKeptClaim(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	policy := &kfplacementv1alpha1.PlacementPolicy{ObjectMeta: metav1.ObjectMeta{Name: "pp", Namespace: "default"}}
+	recreated := openClass()
+	outcomes := []selectorOutcome{
+		{counts: resolvedCounts{desired: 1, minimum: 1}, terms: []kfplacementv1alpha1.ClusterLabelAndPropertySelectorTerm{{MatchLabels: map[string]string{regionLabel: "eastus"}}}, whenUnfulfilled: kfplacementv1alpha1.WhenUnfulfilledOptionAddClusterClaim},
+	}
+	wanted, _ := desiredClaims(policy, outcomes, recreated, "")
+	kept := &kfclusterv1alpha1.ClusterClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: claimName(policy, 0), UID: "kept-uid", Labels: claimOwnershipLabels(policy)},
+		Spec: kfclusterv1alpha1.ClusterClaimSpec{
+			PlacementPolicyRef:       policyReference(policy),
+			ClusterSelectorTerms:     outcomes[0].terms,
+			ClusterProviderClassName: recreated.Name,
+		},
+	}
+	c := withIndexes(fake.NewClientBuilder().WithScheme(scheme)).WithObjects(policy, recreated, kept).WithStatusSubresource(kept).Build()
+
+	r := NewReconciler(c, c, snapshotStub{}, nil)
+	outstanding, err := r.reconcileClaims(context.Background(), policy, wanted, metav1.Time{})
+	if err != nil {
+		t.Fatalf("reconcileClaims() = %v, want no error", err)
+	}
+	if outstanding != 1 {
+		t.Fatalf("reconcileClaims() = %d outstanding, want the 1 claim that is kept", outstanding)
+	}
+	class := &kfclusterv1alpha1.ClusterProviderClass{}
+	if err := c.Get(context.Background(), client.ObjectKey{Name: recreated.Name}, class); err != nil {
+		t.Fatalf("Get() = %v, want no error", err)
+	}
+	if len(class.Finalizers) != 1 || class.Finalizers[0] != kfclusterv1alpha1.ClusterProviderClassInUseFinalizer {
+		t.Errorf("reconcileClaims() left the class of a kept claim with finalizers %v, want the in-use finalizer", class.Finalizers)
 	}
 }
 
@@ -465,7 +579,7 @@ func TestCountUnseenClaims(t *testing.T) {
 	unseen := claim("pp-1", "unseen", own)
 	foreign := claim("other-0", "foreign", policyReference(policyFor("other", "default")))
 	apiServer := fake.NewClientBuilder().WithScheme(scheme).WithObjects(seen, unseen, foreign).Build()
-	r := NewReconciler(apiServer, apiServer, snapshotStub{})
+	r := NewReconciler(apiServer, apiServer, snapshotStub{}, nil)
 
 	// The cache shows the seen claim and a predecessor of the unseen one under its name.
 	cached := []kfclusterv1alpha1.ClusterClaim{*seen, *claim("pp-1", "predecessor", own)}
@@ -476,4 +590,11 @@ func TestCountUnseenClaims(t *testing.T) {
 	if got != 1 {
 		t.Errorf("countUnseenClaims() = %d, want 1: only the successor the cache has yet to show", got)
 	}
+}
+
+// wantedWithOpenClass returns the claims the policy wants for the outcomes under a class that accepts
+// every selector, for specs that exercise issuing rather than class resolution.
+func wantedWithOpenClass(policy kfplacementv1alpha1.PlacementPolicyAccessor, outcomes []selectorOutcome) []desiredClaim {
+	wanted, _ := desiredClaims(policy, outcomes, openClass(), "")
+	return wanted
 }
