@@ -38,9 +38,16 @@ import (
 const (
 	testProvisionerName = "test.kubefleet.dev"
 	testRegion          = "eastus"
-	testClassName       = "standard"
-	testClaimName       = "claim"
-	isDefaultClassValue = "true"
+	testOtherRegion     = "westus"
+	testThirdRegion     = "australiaeast"
+	// testLifecycleNamespace holds the policies of the claim lifecycle specs.
+	testLifecycleNamespace = "work"
+	testClassName          = "standard"
+	testClaimName          = "claim"
+	testEnvValue           = "prod"
+	testThreeName          = "three"
+	testEnvLabel           = "env"
+	isDefaultClassValue    = "true"
 )
 
 // openClass builds the class most tests in this package issue their claims to.
@@ -69,6 +76,10 @@ func TestDesiredClaimsNoClass(t *testing.T) {
 	satisfied := func(terms []kfplacementv1alpha1.ClusterLabelAndPropertySelectorTerm) selectorOutcome {
 		o := unfulfilled(terms)
 		o.matched = []string{"a"}
+		return o
+	}
+	tainted := func(o selectorOutcome, names ...string) selectorOutcome {
+		o.sticky, o.boundTainted = names, names
 		return o
 	}
 	const noClass = "no new cluster claims are issued: the fleet has no default class"
@@ -101,6 +112,27 @@ func TestDesiredClaimsNoClass(t *testing.T) {
 			name:         "a class resolves: wanted and issuable",
 			class:        openClass(),
 			outcomes:     []selectorOutcome{unfulfilled(regionTerms(testRegion))},
+			wantWanted:   []string{claimName(policy, 0)},
+			wantIssuable: []string{claimName(policy, 0)},
+		},
+		{
+			name:         "served by a bound cluster that is only tainted: nothing wanted",
+			class:        openClass(),
+			outcomes:     []selectorOutcome{tainted(unfulfilled(regionTerms(testRegion)), "a")},
+			wantWanted:   []string{},
+			wantIssuable: []string{},
+		},
+		{
+			name:         "count All, served by a bound cluster that is only tainted: nothing wanted",
+			class:        openClass(),
+			outcomes:     []selectorOutcome{tainted(selectorOutcome{counts: resolvedCounts{selectAll: true, minimum: 1}, terms: regionTerms(testRegion), whenUnfulfilled: kfplacementv1alpha1.WhenUnfulfilledOptionAddClusterClaim}, "a")},
+			wantWanted:   []string{},
+			wantIssuable: []string{},
+		},
+		{
+			name:         "a tainted bound cluster does not cover the whole count: wanted",
+			class:        openClass(),
+			outcomes:     []selectorOutcome{tainted(selectorOutcome{counts: resolvedCounts{desired: 2, minimum: 1}, terms: regionTerms(testRegion), whenUnfulfilled: kfplacementv1alpha1.WhenUnfulfilledOptionAddClusterClaim}, "a")},
 			wantWanted:   []string{claimName(policy, 0)},
 			wantIssuable: []string{claimName(policy, 0)},
 		},

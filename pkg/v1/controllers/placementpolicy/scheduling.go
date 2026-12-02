@@ -70,6 +70,10 @@ type selectorOutcome struct {
 	// evaluated against the selector terms; they are among the sticky ones, and the Scheduled
 	// condition names them, since nothing else tells the user why they are not counted.
 	unevaluable []string
+	// boundTainted holds, sorted, the names of the sticky clusters that the policy is bound to, for
+	// whichever selector, and that only an untolerated taint keeps from counting: they still run
+	// the policy's resources, so they stand in the way of a cluster claim. See desiredClaims.
+	boundTainted []string
 	// stale holds, sorted, the names of the clusters, matched or sticky, that the selector keeps
 	// only because their binding records its terms: they no longer satisfy them. A scale-down
 	// trims them first. See chooseClusters.
@@ -130,6 +134,7 @@ func evaluateSelectors(spec *kfplacementv1alpha1.PlacementPolicySpec, clusters [
 	// unschedulable keeps the clusters a binding may stick to while they are temporarily out
 	// of the running. A cluster on its way out is left out, so that its binding is released.
 	var unschedulable []*clusterv1beta1.MemberCluster
+	boundTainted := make(map[string]bool)
 	for i := range clusters {
 		cluster := &clusters[i]
 		eligible, _ := checker.IsEligible(cluster)
@@ -138,6 +143,9 @@ func evaluateSelectors(spec *kfplacementv1alpha1.PlacementPolicySpec, clusters [
 			schedulable = append(schedulable, cluster)
 		case cluster.DeletionTimestamp.IsZero():
 			unschedulable = append(unschedulable, cluster)
+			if _, bound := recorded[cluster.Name]; eligible && bound {
+				boundTainted[cluster.Name] = true
+			}
 		}
 	}
 
@@ -186,6 +194,7 @@ func evaluateSelectors(spec *kfplacementv1alpha1.PlacementPolicySpec, clusters [
 			matched:         matched,
 			sticky:          sticky,
 			unevaluable:     unevaluableHere,
+			boundTainted:    slices.DeleteFunc(slices.Clone(sticky), func(name string) bool { return !boundTainted[name] }),
 			stale:           stale,
 			terms:           selector.Terms,
 			whenUnfulfilled: selector.WhenUnfulfilled,
@@ -233,6 +242,16 @@ func matchingClusterNames(clusters []*clusterv1beta1.MemberCluster, terms []kfpl
 	return matched, unevaluable
 }
 
+// servedDespiteTaints reports whether the selector is short of clusters, but would not be if the
+// bound clusters that only a taint keeps out of the running were counted.
+func (o *selectorOutcome) servedDespiteTaints() bool {
+	want := o.counts.desired
+	if o.counts.selectAll {
+		want = o.counts.minimum
+	}
+	return !o.satisfiedInFull() && len(o.matched)+len(o.boundTainted) >= int(want)
+}
+
 // aggregateCounts sums the desired and selected cluster counts across all selector outcomes.
 // The sums are per selector: a cluster that satisfies multiple selectors of the same policy
 // contributes to each of them, in symmetry with how the desired counts add up (see the FEP's
@@ -256,7 +275,8 @@ func aggregateCounts(outcomes []selectorOutcome) (desired, scheduled int32) {
 // honoring the API's binary contract: True only when every selector has found all of its
 // desired clusters. Whether the minCount floor has at least been reached everywhere is surfaced
 // through the message, not a separate reason or status, as are the member clusters whose reported
-// data cannot be evaluated against the selectors.
+// data cannot be evaluated against the selectors and the bound ones whose taints are why a selector
+// is short without a cluster claim.
 //
 // The note, when non-empty, says why an unfulfilled selector gets no cluster claim (the policy
 // resolves to no class); it is appended to the message of a False condition so that the condition
@@ -266,9 +286,18 @@ func scheduledCondition(generation int64, outcomes []selectorOutcome, note strin
 	if note != "" && cond.Status == metav1.ConditionFalse {
 		cond.Message += "; " + note
 	}
-	var unevaluable []string
+	var unevaluable, boundTainted []string
 	for i := range outcomes {
-		unevaluable = append(unevaluable, outcomes[i].unevaluable...)
+		o := &outcomes[i]
+		unevaluable = append(unevaluable, o.unevaluable...)
+		if o.whenUnfulfilled == kfplacementv1alpha1.WhenUnfulfilledOptionAddClusterClaim && o.servedDespiteTaints() {
+			boundTainted = append(boundTainted, o.boundTainted...)
+		}
+	}
+	if len(boundTainted) > 0 {
+		slices.Sort(boundTainted)
+		cond.Message += fmt.Sprintf("; no cluster claim is added in place of member clusters %s, which stay bound but carry taints the policy does not tolerate",
+			truncatedNameList(slices.Compact(boundTainted)))
 	}
 	if len(unevaluable) > 0 {
 		slices.Sort(unevaluable)
