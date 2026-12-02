@@ -246,8 +246,63 @@ package demonstrating the current behavior.
   not check a selector's terms against the class before issuing a claim: a
   provider is responsible for refusing a claim whose selector it cannot act
   on, by failing the claim with a message; the claim is then held or retried
-  per the class's failure policy. The per-fleet concurrency limit remains a
-  config surface for the terminal-state unit.
+  per the class's failure policy.
+- **A terminal claim is the record of what happened.** `Completed=False/Failed`
+  (the provider gave up), `Expired=True` (this controller timed it out), or
+  `Approved=False/Denied` (an approver said no) keeps its name and its
+  per-policy slot, is never written to again, and is named in the `Scheduled`
+  message as held; `desiredClaims` cannot re-create it while it stands. It
+  leaves the way any claim does -- the selector is satisfied by other
+  clusters, or its terms or class change -- or, for a class with
+  `failurePolicy.action: Retry`, is withdrawn `retryAfter` after it became terminal so a
+  fresh claim is issued. Two records are held even under `Retry`: a denial,
+  since a human said no, and a `NotMatching` expiry, since its cluster is a
+  member in its own right that nobody deprovisions, so retrying would
+  provision another cluster every `retryAfter` for as long as the mismatch
+  lasts (relabelling the cluster onto the selector rotates it instead). A
+  `JoinTimeout` record whose cluster joins late is rotated like a completed
+  claim: it did its job. Every reconcile that holds a record raises a
+  `ClusterClaimHeld` warning naming it, and every expiry this controller
+  stamps raises `ClusterClaimExpired`; a provider's `Failed` and an
+  approver's `Denied` are their transitions to announce.
+- **Expiry is judged by the class's timers, on the periodic requeue and
+  exactly at the deadline.** `PendingTimeout` fires `acceptanceTimeout` after
+  `Approved=True` when neither `Accepted` nor the provider's finalizer
+  appeared -- the finalizer alone counts, since it is the first of the
+  provider's two acceptance writes. `JoinTimeout` fires `joinTimeout` after
+  `Completed=True` when the provisioned cluster is not eligible now;
+  `NotMatching` when it is eligible but not counted for the selector (its
+  taints, or a term it fails -- the message says which). An unapproved claim
+  never expires. The stamp is a resourceVersion-conditional status update, so
+  a provider's acceptance landing first makes it conflict and the next pass
+  re-judges. The timers are those of the class the claim was issued for,
+  whether or not the policy resolves to a class right now -- a second default
+  class does not stop them -- and a claim whose class was deleted is judged by
+  the documented defaults, so that an approved claim never stands forever. A
+  reconcile that finds a running timer requeues for its deadline rather than
+  the periodic interval.
+- **Two concurrency limits, the smaller wins.** The policy's own
+  `spec.maxConcurrentClusterClaims` (default 1; it only matters to a policy
+  with several selectors, since a claim's identity is the selector) and the
+  fleet-wide limit from `WithMaxConcurrentClusterClaims` (default 1) bound how
+  many claims a policy has outstanding, in any state -- terminal and
+  unapproved claims occupy per-policy slots too. The limits apply when a
+  claim is issued, never to what is wanted: a claim in flight for a later
+  selector is kept while an earlier selector waits for a slot. The fleet-wide limit counts,
+  from an uncached list, the claims across the fleet that are approved or of
+  an `Automatic` class and neither terminal nor being withdrawn; the count
+  and the create (with its approval stamp) run under one mutex shared by the
+  two controllers, so in one leader-elected hub agent the limit is exact for
+  `Automatic` classes. An approval that follows the create -- a class switched
+  from `Manual` to `Automatic` with claims waiting, or the re-assert after a
+  crash -- runs under the same mutex and is given only while fewer claims
+  than the limit are approved; the claim says it waits otherwise. An
+  unapproved claim counts only while its policy exists, so a claim that names
+  no policy does not hold a slot. For `Manual` classes it bounds issuance only: an
+  approver may approve several outstanding claims at once, and the
+  provider's own concurrency limit is the backstop. A policy held at the
+  fleet-wide limit says so in its `Scheduled` message and is re-enqueued
+  when any claim leaves the active set.
 - **The class gates issuing, never keeping.** A claim that is outstanding
   stays wanted while its selector is unfulfilled and its terms unchanged, even
   if the policy resolves to no class for the moment (the class was deleted, or
@@ -317,6 +372,6 @@ Releasing the claim-cleanup finalizer is gated on an uncached list of ALL
 cluster claims, filtered by each claim's immutable `spec.placementPolicyRef`
 -- the ownership labels are mutable, and a label-stripped claim vanishing
 from a label-selected list would be orphaned permanently. This trades a
-full-collection read per deleting policy for that guarantee; cheap while the
-per-policy claim budget is 1, worth revisiting together with the
-configurable concurrency limits.
+full-collection read per deleting policy for that guarantee, and the
+fleet-wide limit takes the same read per issued claim; both are cheap at the
+claim volumes the limits allow.
