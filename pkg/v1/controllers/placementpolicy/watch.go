@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 )
 
@@ -148,7 +149,7 @@ func (r *Reconciler) mapClaimToClusterPlacementPolicy(_ context.Context, obj cli
 // policyRefOf returns the placement policy reference of a cluster claim, or nil for anything
 // else; the claim watches this maps for are registered on ClusterClaim objects only.
 func policyRefOf(obj client.Object) *kfplacementv1alpha1.ObjectReference {
-	claim, ok := obj.(*kfplacementv1alpha1.ClusterClaim)
+	claim, ok := obj.(*kfclusterv1alpha1.ClusterClaim)
 	if !ok {
 		return nil
 	}

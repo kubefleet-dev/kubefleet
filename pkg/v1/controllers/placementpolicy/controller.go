@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	"github.com/kubefleet-dev/kubefleet/pkg/scheduler/clustereligibilitychecker"
 	kferrors "github.com/kubefleet-dev/kubefleet/pkg/utils/errors"
@@ -341,7 +342,7 @@ func (r *Reconciler) SetupWithManagerForPlacementPolicy(mgr runtime.Manager) err
 			builder.WithPredicates(memberClusterSchedulingRelevantChanges()),
 		).
 		Watches(
-			&kfplacementv1alpha1.ClusterClaim{},
+			&kfclusterv1alpha1.ClusterClaim{},
 			handler.EnqueueRequestsFromMapFunc(r.mapClaimToPlacementPolicy),
 		).
 		WatchesRawSource(&r.policySource).
@@ -362,7 +363,7 @@ func (r *Reconciler) SetupWithManagerForClusterPlacementPolicy(mgr runtime.Manag
 			builder.WithPredicates(memberClusterSchedulingRelevantChanges()),
 		).
 		Watches(
-			&kfplacementv1alpha1.ClusterClaim{},
+			&kfclusterv1alpha1.ClusterClaim{},
 			handler.EnqueueRequestsFromMapFunc(r.mapClaimToClusterPlacementPolicy),
 		).
 		WatchesRawSource(&r.clusterPolicySource).

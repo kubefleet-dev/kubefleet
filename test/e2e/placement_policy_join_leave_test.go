@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	"github.com/kubefleet-dev/kubefleet/test/e2e/framework"
 )
@@ -102,8 +103,8 @@ func placementPolicyClaimUnfulfilledActual(key types.NamespacedName) func() erro
 		if claim.Status.ProvisionedClusterName != nil {
 			return fmt.Errorf("cluster claim %s of placement policy %s names provisioned cluster %s", claim.Name, key, *claim.Status.ProvisionedClusterName)
 		}
-		if cond := meta.FindStatusCondition(claim.Status.Conditions, kfplacementv1alpha1.ClusterClaimCondTypeCompleted); cond != nil {
-			return fmt.Errorf("cluster claim %s of placement policy %s reports a %s condition: %+v", claim.Name, key, kfplacementv1alpha1.ClusterClaimCondTypeCompleted, cond)
+		if cond := meta.FindStatusCondition(claim.Status.Conditions, kfclusterv1alpha1.ClusterClaimCondTypeCompleted); cond != nil {
+			return fmt.Errorf("cluster claim %s of placement policy %s reports a %s condition: %+v", claim.Name, key, kfclusterv1alpha1.ClusterClaimCondTypeCompleted, cond)
 		}
 		return nil
 	}

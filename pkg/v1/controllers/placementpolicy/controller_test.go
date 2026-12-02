@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	kferrors "github.com/kubefleet-dev/kubefleet/pkg/utils/errors"
 )
@@ -47,6 +48,9 @@ import (
 func TestReconcilePreservesClaimCountOnFailedRound(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
 	if err := clusterv1beta1.AddToScheme(scheme); err != nil {
@@ -74,7 +78,7 @@ func TestReconcilePreservesClaimCountOnFailedRound(t *testing.T) {
 		WithStatusSubresource(policy).
 		WithInterceptorFuncs(interceptor.Funcs{
 			List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-				if _, isClaims := list.(*kfplacementv1alpha1.ClusterClaimList); isClaims {
+				if _, isClaims := list.(*kfclusterv1alpha1.ClusterClaimList); isClaims {
 					return listErr
 				}
 				return cl.List(ctx, list, opts...)
@@ -106,6 +110,9 @@ func TestReconcileIgnoresDeletedPolicy(t *testing.T) {
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
 	c := fake.NewClientBuilder().WithScheme(scheme).Build()
 	r := NewReconciler(c, c, snapshotStub{})
 
@@ -126,6 +133,9 @@ func TestReconcileIgnoresDeletedPolicy(t *testing.T) {
 func TestReconcileBacksOffWhileRoleIsHeld(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
 	if err := clusterv1beta1.AddToScheme(scheme); err != nil {
@@ -187,6 +197,9 @@ func (f failingSnapshotter) SnapshotResourcesIfNoSnapshotExists(context.Context,
 func TestReconcileSchedulesWithoutSnapshot(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
 	if err := clusterv1beta1.AddToScheme(scheme); err != nil {
@@ -291,6 +304,9 @@ func TestReconcileSchedulesWithoutSnapshot(t *testing.T) {
 func TestReconcileReleasesRoleOnInvalidSelectors(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
 	if err := clusterv1beta1.AddToScheme(scheme); err != nil {
