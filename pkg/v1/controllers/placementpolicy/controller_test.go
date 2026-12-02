@@ -381,6 +381,13 @@ func TestReconcileReleasesRoleOnInvalidSelectors(t *testing.T) {
 	}
 }
 
+// allowAllBut is a namespace eligibility checker that excludes one namespace.
+type allowAllBut string
+
+func (excluded allowAllBut) AllowsNamespace(namespace string) bool {
+	return namespace != string(excluded)
+}
+
 // TestWantedClaimsReservedNamespace pins that a policy in a namespace KubeFleet or Kubernetes
 // reserves wants no cluster claim, whatever its selectors ask for: nothing there is eligible for
 // placement, so no cluster is provisioned on its behalf, and the policy is told why.
@@ -392,7 +399,7 @@ func TestWantedClaimsReservedNamespace(t *testing.T) {
 	class := openClass()
 	class.Annotations = map[string]string{kfclusterv1alpha1.IsDefaultClusterProviderClassAnnotation: "true"}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class).Build()
-	r := NewReconciler(c, c, snapshotStub{}, nil)
+	r := NewReconciler(c, c, snapshotStub{}, nil, WithNamespaceEligibility(allowAllBut("excluded")))
 	outcomes := []selectorOutcome{{counts: resolvedCounts{desired: 1, minimum: 1}, whenUnfulfilled: kfplacementv1alpha1.WhenUnfulfilledOptionAddClusterClaim}}
 
 	testCases := []struct {
@@ -403,7 +410,8 @@ func TestWantedClaimsReservedNamespace(t *testing.T) {
 		{namespace: "default", want: 1},
 		{namespace: "fleet-system", wantNote: true},
 		{namespace: "kube-public", wantNote: true},
-		{namespace: "", want: 1}, // a cluster-scoped policy
+		{namespace: "excluded", wantNote: true}, // by the operator
+		{namespace: "", want: 1},                // a cluster-scoped policy
 	}
 	for _, tc := range testCases {
 		t.Run(tc.namespace, func(t *testing.T) {
