@@ -23,6 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	placementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 )
 
@@ -37,8 +38,8 @@ func TestClusterClaimOwnedByPlacementPolicyFieldExtractor(t *testing.T) {
 	}{
 		{
 			name: "namespaced policy",
-			obj: &placementv1alpha1.ClusterClaim{
-				Spec: placementv1alpha1.ClusterClaimSpec{PlacementPolicyRef: &placementv1alpha1.ObjectReference{
+			obj: &kfclusterv1alpha1.ClusterClaim{
+				Spec: kfclusterv1alpha1.ClusterClaimSpec{PlacementPolicyRef: &placementv1alpha1.ObjectReference{
 					APIGroup: "placement.kubefleet.dev", APIVersion: "v1alpha1", Kind: "PlacementPolicy", Namespace: "work", Name: "app",
 				}},
 			},
@@ -46,8 +47,8 @@ func TestClusterClaimOwnedByPlacementPolicyFieldExtractor(t *testing.T) {
 		},
 		{
 			name: "cluster-scoped policy",
-			obj: &placementv1alpha1.ClusterClaim{
-				Spec: placementv1alpha1.ClusterClaimSpec{PlacementPolicyRef: &placementv1alpha1.ObjectReference{
+			obj: &kfclusterv1alpha1.ClusterClaim{
+				Spec: kfclusterv1alpha1.ClusterClaimSpec{PlacementPolicyRef: &placementv1alpha1.ObjectReference{
 					APIGroup: "placement.kubefleet.dev", APIVersion: "v1beta1", Kind: "ClusterPlacementPolicy", Name: "app",
 				}},
 			},
@@ -55,7 +56,7 @@ func TestClusterClaimOwnedByPlacementPolicyFieldExtractor(t *testing.T) {
 		},
 		{
 			name:    "no placement policy reference",
-			obj:     &placementv1alpha1.ClusterClaim{ObjectMeta: metav1.ObjectMeta{Name: "orphan"}},
+			obj:     &kfclusterv1alpha1.ClusterClaim{ObjectMeta: metav1.ObjectMeta{Name: "orphan"}},
 			wantErr: true,
 		},
 		{
@@ -74,7 +75,7 @@ func TestClusterClaimOwnedByPlacementPolicyFieldExtractor(t *testing.T) {
 				t.Errorf("clusterClaimOwnedByPlacementPolicyFieldExtractor() mismatch (-want +got):\n%s", diff)
 			}
 			// A lookup formats the policy's reference the same way the index does.
-			if claim, ok := tc.obj.(*placementv1alpha1.ClusterClaim); ok && !tc.wantErr {
+			if claim, ok := tc.obj.(*kfclusterv1alpha1.ClusterClaim); ok && !tc.wantErr {
 				if val := ClusterClaimOwnedByPlacementPolicyCustomFieldVal(claim.Spec.PlacementPolicyRef); val != got[0] {
 					t.Errorf("ClusterClaimOwnedByPlacementPolicyCustomFieldVal() = %q, want the indexed value %q", val, got[0])
 				}

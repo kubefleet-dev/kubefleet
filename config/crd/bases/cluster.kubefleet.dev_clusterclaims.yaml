@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.20.0
-  name: clusterclaims.placement.kubefleet.dev
+  name: clusterclaims.cluster.kubefleet.dev
 spec:
-  group: placement.kubefleet.dev
+  group: cluster.kubefleet.dev
   names:
     categories:
     - kubefleet

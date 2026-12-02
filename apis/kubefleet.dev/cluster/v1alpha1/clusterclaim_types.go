@@ -17,6 +17,7 @@ limitations under the License.
 package v1alpha1
 
 import (
+	placementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -72,7 +73,7 @@ type ClusterClaimSpec struct {
 	//
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the placementPolicyRef field is immutable"
-	PlacementPolicyRef *ObjectReference `json:"placementPolicyRef"`
+	PlacementPolicyRef *placementv1alpha1.ObjectReference `json:"placementPolicyRef"`
 
 	// The cluster selector terms that describe the requirements for a new member cluster.
 	//
@@ -82,7 +83,7 @@ type ClusterClaimSpec struct {
 	//
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="the clusterSelectorTerms field is immutable"
-	ClusterSelectorTerms []ClusterLabelAndPropertySelectorTerm `json:"clusterSelectorTerms,omitempty"`
+	ClusterSelectorTerms []placementv1alpha1.ClusterLabelAndPropertySelectorTerm `json:"clusterSelectorTerms,omitempty"`
 }
 
 type ClusterClaimStatus struct {
