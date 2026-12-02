@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
@@ -271,6 +272,65 @@ func TestEvaluateSelectorsKeepsClustersSelectedBefore(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"relabeled", "relabeled-dark"}, outcomes[0].stale); diff != "" {
 		t.Errorf("evaluateSelectors() stale mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestEvaluateSelectorsTaintedBoundClusters pins which clusters stand in the way of a cluster claim
+// although they are not counted: the bound ones that only an untolerated taint keeps out.
+func TestEvaluateSelectorsTaintedBoundClusters(t *testing.T) {
+	terms := []kfplacementv1alpha1.ClusterLabelAndPropertySelectorTerm{{MatchLabels: map[string]string{regionLabel: "east"}}}
+	spec := &kfplacementv1alpha1.PlacementPolicySpec{
+		ClusterSelectors: []kfplacementv1alpha1.ClusterSelector{{Terms: terms, Count: new(intstr.FromInt32(4))}},
+	}
+	taints := []clusterv1beta1.Taint{{Key: "maintenance", Value: "true", Effect: corev1.TaintEffectNoSchedule}}
+	cluster := func(name, region string) clusterv1beta1.MemberCluster {
+		mc := testCluster(name, map[string]string{regionLabel: region}, nil, nil)
+		mc.Spec.Taints = taints
+		return *mc
+	}
+	clusters := []clusterv1beta1.MemberCluster{
+		cluster("bound", "east"), cluster("bound-relabeled", "west"), cluster("bound-elsewhere", "west"),
+		cluster("bound-dark", "east"), cluster("never-bound", "east"),
+	}
+	selected := []kfplacementv1alpha1.ClusterSelectorWithTermsOnly{{Terms: terms}}
+	recorded := map[string][]kfplacementv1alpha1.ClusterSelectorWithTermsOnly{
+		"bound": selected, "bound-relabeled": selected, "bound-dark": selected, "bound-elsewhere": nil,
+	}
+
+	outcomes, err := evaluateSelectors(spec, clusters, eligibleExcept{"bound-dark"}, recorded)
+	if err != nil || len(outcomes) != 1 {
+		t.Fatalf("evaluateSelectors() = %d outcomes, %v, want 1 outcome and no error", len(outcomes), err)
+	}
+	if diff := cmp.Diff(outcomes[0].boundTainted, []string{"bound", "bound-relabeled"}); diff != "" {
+		t.Errorf("evaluateSelectors() boundTainted mismatch (-got, +want):\n%s", diff)
+	}
+	if len(outcomes[0].matched) != 0 {
+		t.Errorf("evaluateSelectors() matched = %v, want none: a tainted cluster is not counted", outcomes[0].matched)
+	}
+}
+
+// TestScheduledConditionNamesTaintedBoundClusters pins that the condition says why a selector is
+// short without a cluster claim, and only then.
+func TestScheduledConditionNamesTaintedBoundClusters(t *testing.T) {
+	outcome := func(desired int32, whenUnfulfilled kfplacementv1alpha1.WhenUnfulfilledOption) []selectorOutcome {
+		return []selectorOutcome{{counts: resolvedCounts{desired: desired, minimum: desired}, boundTainted: []string{"a"}, whenUnfulfilled: whenUnfulfilled}}
+	}
+	testCases := []struct {
+		name     string
+		outcomes []selectorOutcome
+		want     bool
+	}{
+		{name: "the tainted cluster covers the count", outcomes: outcome(1, kfplacementv1alpha1.WhenUnfulfilledOptionAddClusterClaim), want: true},
+		{name: "a claim is wanted anyway", outcomes: outcome(2, kfplacementv1alpha1.WhenUnfulfilledOptionAddClusterClaim)},
+		{name: "the selector never adds claims", outcomes: outcome(1, kfplacementv1alpha1.WhenUnfulfilledOptionKeepSearching)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := scheduledCondition(1, tc.outcomes, "")
+			if named := strings.Contains(got.Message, "in place of member clusters a, which stay bound"); named != tc.want {
+				t.Errorf("scheduledCondition() message = %q, names the tainted cluster = %t, want %t", got.Message, named, tc.want)
+			}
+		})
 	}
 }
 
