@@ -35,7 +35,16 @@ import (
 const (
 	testProvisionerName = "test.kubefleet.dev"
 	testRegion          = "eastus"
-	isDefaultClassValue = "true"
+	testOtherRegion     = "westus"
+	testThirdRegion     = "australiaeast"
+	// testLifecycleNamespace holds the policies of the claim lifecycle specs.
+	testLifecycleNamespace = "work"
+	testClassName          = "standard"
+	testClaimName          = "claim"
+	testEnvValue           = "prod"
+	testThreeName          = "three"
+	testEnvLabel           = "env"
+	isDefaultClassValue    = "true"
 )
 
 // openClass builds the class most tests in this package issue their claims to.
