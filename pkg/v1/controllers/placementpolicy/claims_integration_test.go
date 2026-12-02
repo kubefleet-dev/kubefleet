@@ -253,7 +253,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 				g.Expect(err).ShouldNot(HaveOccurred()) // any other read error fails loudly rather than passing as a skip
 				claim.Status.ProvisionedClusterName = new(clusterName)
 				meta.SetStatusCondition(&claim.Status.Conditions, metav1.Condition{
-					Type: kfclusterv1alpha1.ClusterClaimCondTypeCompleted, Status: metav1.ConditionTrue, Reason: "Fulfilled",
+					Type: kfclusterv1alpha1.ClusterClaimCondTypeCompleted, Status: metav1.ConditionTrue, Reason: kfclusterv1alpha1.ClusterClaimCompletedCondReasonFulfilled,
 				})
 				g.Expect(k8sClient.Status().Update(ctx, claim)).Should(Succeed())
 			}, eventuallyTimeout, pollInterval).Should(Succeed())
