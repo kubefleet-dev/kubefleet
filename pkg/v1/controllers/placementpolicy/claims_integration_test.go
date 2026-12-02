@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 )
 
@@ -52,7 +53,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		Eventually(func(g Gomega) {
 			g.Expect(k8sClient.List(ctx, policies, client.InNamespace(testNamespace))).Should(Succeed())
 			g.Expect(policies.Items).Should(BeEmpty())
-			claims := &kfplacementv1alpha1.ClusterClaimList{}
+			claims := &kfclusterv1alpha1.ClusterClaimList{}
 			g.Expect(k8sClient.List(ctx, claims)).Should(Succeed())
 			g.Expect(claims.Items).Should(BeEmpty())
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
@@ -77,10 +78,10 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		wantClaimName := claimName(policy, 0)
 		By("the claim appears with the policy reference, terms, and ownership labels")
 		Eventually(func(g Gomega) {
-			claim := &kfplacementv1alpha1.ClusterClaim{}
+			claim := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, claim)).Should(Succeed())
-			g.Expect(claim.Labels).Should(HaveKeyWithValue(kfplacementv1alpha1.ClusterClaimPlacementPolicyNameLabel, policy.Name))
-			g.Expect(claim.Labels).Should(HaveKeyWithValue(kfplacementv1alpha1.ClusterClaimPlacementPolicyNamespaceLabel, testNamespace))
+			g.Expect(claim.Labels).Should(HaveKeyWithValue(kfclusterv1alpha1.ClusterClaimPlacementPolicyNameLabel, policy.Name))
+			g.Expect(claim.Labels).Should(HaveKeyWithValue(kfclusterv1alpha1.ClusterClaimPlacementPolicyNamespaceLabel, testNamespace))
 			g.Expect(claim.Spec.PlacementPolicyRef).NotTo(BeNil())
 			g.Expect(claim.Spec.PlacementPolicyRef.Name).Should(Equal(policy.Name))
 			g.Expect(claim.Spec.PlacementPolicyRef.Kind).Should(Equal(kfplacementv1alpha1.PlacementPolicyKind))
@@ -99,7 +100,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		By("deleting the policy withdraws the claim and releases the policy")
 		Expect(k8sClient.Delete(ctx, policy)).Should(Succeed())
 		Eventually(func(g Gomega) {
-			err := k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfplacementv1alpha1.ClusterClaim{})
+			err := k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfclusterv1alpha1.ClusterClaim{})
 			g.Expect(client.IgnoreNotFound(err)).Should(Succeed())
 			g.Expect(err).Should(HaveOccurred(), "claim should be withdrawn")
 			err = k8sClient.Get(ctx, client.ObjectKeyFromObject(policy), &kfplacementv1alpha1.PlacementPolicy{})
@@ -114,20 +115,20 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		wantClaimName := claimName(policy, 0)
 		Eventually(func() error {
-			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfplacementv1alpha1.ClusterClaim{})
+			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfclusterv1alpha1.ClusterClaim{})
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 
 		By("a matching but not-yet-joined cluster does not withdraw the claim (join window)")
 		mc := newMemberCluster(nextName("mc"), map[string]string{testRegionLabel: "koreacentral"})
 		Expect(k8sClient.Create(ctx, mc)).Should(Succeed())
 		Consistently(func() error {
-			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfplacementv1alpha1.ClusterClaim{})
+			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfclusterv1alpha1.ClusterClaim{})
 		}, consistentlyDuration, pollInterval).Should(Succeed())
 
 		By("once the cluster joins, the claim is withdrawn and the count drops")
 		markJoined(mc)
 		Eventually(func(g Gomega) {
-			err := k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfplacementv1alpha1.ClusterClaim{})
+			err := k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfclusterv1alpha1.ClusterClaim{})
 			g.Expect(client.IgnoreNotFound(err)).Should(Succeed())
 			g.Expect(err).Should(HaveOccurred())
 			fetched := &kfplacementv1alpha1.PlacementPolicy{}
@@ -143,12 +144,12 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		wantClaimName := claimName(policy, 0)
 		Eventually(func() error {
-			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfplacementv1alpha1.ClusterClaim{})
+			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfclusterv1alpha1.ClusterClaim{})
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 
 		By("a provisioner strips the ownership labels, leaving only spec.placementPolicyRef")
 		Eventually(func(g Gomega) {
-			claim := &kfplacementv1alpha1.ClusterClaim{}
+			claim := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, claim)).Should(Succeed())
 			claim.Labels = nil
 			g.Expect(k8sClient.Update(ctx, claim)).Should(Succeed())
@@ -159,7 +160,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		Expect(k8sClient.Create(ctx, mc)).Should(Succeed())
 		markJoined(mc)
 		Eventually(func(g Gomega) {
-			err := k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfplacementv1alpha1.ClusterClaim{})
+			err := k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfclusterv1alpha1.ClusterClaim{})
 			g.Expect(client.IgnoreNotFound(err)).Should(Succeed())
 			g.Expect(err).Should(HaveOccurred(), "the label-stripped claim should still be withdrawn")
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
@@ -171,12 +172,12 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		wantClaimName := claimName(policy, 0)
 		Eventually(func() error {
-			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfplacementv1alpha1.ClusterClaim{})
+			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfclusterv1alpha1.ClusterClaim{})
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 
 		By("a provisioner strips the ownership labels while the selector is still unfulfilled")
 		Eventually(func(g Gomega) {
-			claim := &kfplacementv1alpha1.ClusterClaim{}
+			claim := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, claim)).Should(Succeed())
 			claim.Labels = nil
 			g.Expect(k8sClient.Update(ctx, claim)).Should(Succeed())
@@ -184,10 +185,10 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		By("the controller re-asserts the labels so label-watching consumers find the claim again")
 		Eventually(func(g Gomega) {
-			claim := &kfplacementv1alpha1.ClusterClaim{}
+			claim := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, claim)).Should(Succeed())
-			g.Expect(claim.Labels).Should(HaveKeyWithValue(kfplacementv1alpha1.ClusterClaimPlacementPolicyNameLabel, policy.Name))
-			g.Expect(claim.Labels).Should(HaveKeyWithValue(kfplacementv1alpha1.ClusterClaimPlacementPolicyNamespaceLabel, testNamespace))
+			g.Expect(claim.Labels).Should(HaveKeyWithValue(kfclusterv1alpha1.ClusterClaimPlacementPolicyNameLabel, policy.Name))
+			g.Expect(claim.Labels).Should(HaveKeyWithValue(kfclusterv1alpha1.ClusterClaimPlacementPolicyNamespaceLabel, testNamespace))
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 	})
 
@@ -229,10 +230,10 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		// waitFreshUID returns the UID of the claim at the selector's name once it exists and has not
 		// been marked completed -- a claim the provisioner has not acted on yet.
 		waitFreshUID := func() types.UID {
-			claim := &kfplacementv1alpha1.ClusterClaim{}
+			claim := &kfclusterv1alpha1.ClusterClaim{}
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: claimN}, claim)).Should(Succeed())
-				g.Expect(meta.IsStatusConditionTrue(claim.Status.Conditions, kfplacementv1alpha1.ClusterClaimCondTypeCompleted)).Should(BeFalse())
+				g.Expect(meta.IsStatusConditionTrue(claim.Status.Conditions, kfclusterv1alpha1.ClusterClaimCondTypeCompleted)).Should(BeFalse())
 			}, eventuallyTimeout, pollInterval).Should(Succeed())
 			return claim.UID
 		}
@@ -244,7 +245,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 			Expect(k8sClient.Create(ctx, mc)).Should(Succeed())
 			markJoined(mc)
 			Eventually(func(g Gomega) {
-				claim := &kfplacementv1alpha1.ClusterClaim{}
+				claim := &kfclusterv1alpha1.ClusterClaim{}
 				err := k8sClient.Get(ctx, types.NamespacedName{Name: claimN}, claim)
 				if apierrors.IsNotFound(err) || (err == nil && claim.UID != claimUID) {
 					return // the targeted claim is gone or already rotated: our completion took effect
@@ -252,7 +253,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 				g.Expect(err).ShouldNot(HaveOccurred()) // any other read error fails loudly rather than passing as a skip
 				claim.Status.ProvisionedClusterName = new(clusterName)
 				meta.SetStatusCondition(&claim.Status.Conditions, metav1.Condition{
-					Type: kfplacementv1alpha1.ClusterClaimCondTypeCompleted, Status: metav1.ConditionTrue, Reason: "Fulfilled",
+					Type: kfclusterv1alpha1.ClusterClaimCondTypeCompleted, Status: metav1.ConditionTrue, Reason: "Fulfilled",
 				})
 				g.Expect(k8sClient.Status().Update(ctx, claim)).Should(Succeed())
 			}, eventuallyTimeout, pollInterval).Should(Succeed())
@@ -260,11 +261,11 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		// expectRotation waits for the completed claim (previous UID) to be withdrawn and a fresh one
 		// issued for the next cluster, and returns the fresh claim's UID.
 		expectRotation := func(previousUID types.UID) types.UID {
-			claim := &kfplacementv1alpha1.ClusterClaim{}
+			claim := &kfclusterv1alpha1.ClusterClaim{}
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: claimN}, claim)).Should(Succeed())
 				g.Expect(claim.UID).ShouldNot(Equal(previousUID), "the completed claim should be rotated to a fresh one")
-				g.Expect(meta.IsStatusConditionTrue(claim.Status.Conditions, kfplacementv1alpha1.ClusterClaimCondTypeCompleted)).Should(BeFalse())
+				g.Expect(meta.IsStatusConditionTrue(claim.Status.Conditions, kfclusterv1alpha1.ClusterClaimCondTypeCompleted)).Should(BeFalse())
 			}, eventuallyTimeout, pollInterval).Should(Succeed())
 			return claim.UID
 		}
@@ -279,7 +280,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		By("cluster 3 of 3: the selector is satisfied, so the claim is withdrawn and not reissued")
 		provision(nextName("mc-aue"), uid)
 		Eventually(func(g Gomega) {
-			err := k8sClient.Get(ctx, types.NamespacedName{Name: claimN}, &kfplacementv1alpha1.ClusterClaim{})
+			err := k8sClient.Get(ctx, types.NamespacedName{Name: claimN}, &kfclusterv1alpha1.ClusterClaim{})
 			g.Expect(client.IgnoreNotFound(err)).Should(Succeed())
 			g.Expect(err).Should(HaveOccurred(), "the claim should be withdrawn once three clusters are provisioned")
 			fetched := &kfplacementv1alpha1.PlacementPolicy{}
@@ -298,12 +299,12 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		firstClaim := claimName(policy, 0)
 		Eventually(func() error {
-			return k8sClient.Get(ctx, types.NamespacedName{Name: firstClaim}, &kfplacementv1alpha1.ClusterClaim{})
+			return k8sClient.Get(ctx, types.NamespacedName{Name: firstClaim}, &kfclusterv1alpha1.ClusterClaim{})
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 
 		Consistently(func(g Gomega) {
-			claims := &kfplacementv1alpha1.ClusterClaimList{}
-			g.Expect(k8sClient.List(ctx, claims, client.MatchingLabels{kfplacementv1alpha1.ClusterClaimPlacementPolicyNameLabel: policy.Name})).Should(Succeed())
+			claims := &kfclusterv1alpha1.ClusterClaimList{}
+			g.Expect(k8sClient.List(ctx, claims, client.MatchingLabels{kfclusterv1alpha1.ClusterClaimPlacementPolicyNameLabel: policy.Name})).Should(Succeed())
 			g.Expect(claims.Items).Should(HaveLen(1))
 			g.Expect(claims.Items[0].Name).Should(Equal(firstClaim))
 		}, consistentlyDuration, pollInterval).Should(Succeed())
@@ -319,8 +320,8 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		Eventually(wantScheduledState(client.ObjectKeyFromObject(policy), metav1.ConditionFalse, kfplacementv1alpha1.PlacementPolicyScheduledCondReasonFailedToFindSomeClusters, 1, 0),
 			eventuallyTimeout, pollInterval).Should(Succeed())
 		Consistently(func(g Gomega) {
-			claims := &kfplacementv1alpha1.ClusterClaimList{}
-			g.Expect(k8sClient.List(ctx, claims, client.MatchingLabels{kfplacementv1alpha1.ClusterClaimPlacementPolicyNameLabel: policy.Name})).Should(Succeed())
+			claims := &kfclusterv1alpha1.ClusterClaimList{}
+			g.Expect(k8sClient.List(ctx, claims, client.MatchingLabels{kfclusterv1alpha1.ClusterClaimPlacementPolicyNameLabel: policy.Name})).Should(Succeed())
 			g.Expect(claims.Items).Should(BeEmpty())
 		}, consistentlyDuration, pollInterval).Should(Succeed())
 	})
@@ -331,7 +332,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		wantClaimName := claimName(policy, 0)
 		Eventually(func() error {
-			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfplacementv1alpha1.ClusterClaim{})
+			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfclusterv1alpha1.ClusterClaim{})
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 
 		By("a cluster joins that does not satisfy the selector")
@@ -341,7 +342,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		By("the claim survives and its freshness marker is advanced")
 		Eventually(func(g Gomega) {
-			claim := &kfplacementv1alpha1.ClusterClaim{}
+			claim := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, claim)).Should(Succeed())
 			g.Expect(claim.Status.LastObservedMostRecentClusterCreationTimestamp).NotTo(BeNil())
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
@@ -352,7 +353,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		Expect(k8sClient.Create(ctx, policy)).Should(Succeed())
 
 		wantClaimName := claimName(policy, 0)
-		claim := &kfplacementv1alpha1.ClusterClaim{}
+		claim := &kfclusterv1alpha1.ClusterClaim{}
 		Eventually(func() error {
 			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, claim)
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
@@ -366,7 +367,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		Expect(k8sClient.Create(ctx, mc)).Should(Succeed())
 		markJoined(mc)
 		Eventually(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, fetched)).Should(Succeed())
 			g.Expect(fetched.DeletionTimestamp.IsZero()).Should(BeFalse(), "claim should be Terminating")
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
@@ -376,22 +377,22 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		By("the Terminating claim keeps its slot and no replacement is issued")
 		Consistently(func(g Gomega) {
-			claims := &kfplacementv1alpha1.ClusterClaimList{}
-			g.Expect(k8sClient.List(ctx, claims, client.MatchingLabels{kfplacementv1alpha1.ClusterClaimPlacementPolicyNameLabel: policy.Name})).Should(Succeed())
+			claims := &kfclusterv1alpha1.ClusterClaimList{}
+			g.Expect(k8sClient.List(ctx, claims, client.MatchingLabels{kfclusterv1alpha1.ClusterClaimPlacementPolicyNameLabel: policy.Name})).Should(Succeed())
 			g.Expect(claims.Items).Should(HaveLen(1))
 			g.Expect(claims.Items[0].DeletionTimestamp.IsZero()).Should(BeFalse())
 		}, consistentlyDuration, pollInterval).Should(Succeed())
 
 		By("releasing the finalizer lets a fresh claim be issued for the still-unfulfilled selector")
 		Eventually(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, fetched)).Should(Succeed())
 			fetched.Finalizers = nil
 			g.Expect(k8sClient.Update(ctx, fetched)).Should(Succeed())
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 
 		Eventually(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, fetched)).Should(Succeed())
 			g.Expect(fetched.DeletionTimestamp.IsZero()).Should(BeTrue(), "a live replacement claim should exist")
 		}, eventuallyTimeout*2, pollInterval).Should(Succeed())
@@ -402,7 +403,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		Expect(k8sClient.Create(ctx, policy)).Should(Succeed())
 
 		wantClaimName := claimName(policy, 0)
-		claim := &kfplacementv1alpha1.ClusterClaim{}
+		claim := &kfclusterv1alpha1.ClusterClaim{}
 		Eventually(func() error {
 			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, claim)
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
@@ -422,7 +423,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 
 		Eventually(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, fetched)).Should(Succeed())
 			g.Expect(fetched.DeletionTimestamp.IsZero()).Should(BeFalse(), "old claim should be Terminating")
 			g.Expect(apiequality.Semantic.DeepEqual(fetched.Spec.ClusterSelectorTerms, claim.Spec.ClusterSelectorTerms)).Should(BeTrue(), "the Terminating claim still carries the old terms")
@@ -430,20 +431,20 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		By("releasing the finalizer lets the replacement claim through with the new terms")
 		Eventually(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, fetched)).Should(Succeed())
 			fetched.Finalizers = nil
 			g.Expect(k8sClient.Update(ctx, fetched)).Should(Succeed())
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 
 		Eventually(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, fetched)).Should(Succeed())
 			g.Expect(fetched.DeletionTimestamp.IsZero()).Should(BeTrue(), "replacement claim should be live")
 			g.Expect(fetched.Spec.ClusterSelectorTerms).Should(HaveLen(1))
 			g.Expect(fetched.Spec.ClusterSelectorTerms[0].MatchLabels).Should(HaveKeyWithValue(testRegionLabel, "newzealandnorth"))
 			policy := &kfplacementv1alpha1.PlacementPolicy{}
-			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: fetched.Labels[kfplacementv1alpha1.ClusterClaimPlacementPolicyNameLabel], Namespace: testNamespace}, policy)).Should(Succeed())
+			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: fetched.Labels[kfclusterv1alpha1.ClusterClaimPlacementPolicyNameLabel], Namespace: testNamespace}, policy)).Should(Succeed())
 			g.Expect(policy.Status.ActiveClusterClaims).NotTo(BeNil())
 			g.Expect(*policy.Status.ActiveClusterClaims).Should(Equal(int32(1)))
 		}, eventuallyTimeout*2, pollInterval).Should(Succeed())
@@ -461,7 +462,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		claim0Name := claimName(policy, 0)
 		claim1Name := claimName(policy, 1)
-		claim0 := &kfplacementv1alpha1.ClusterClaim{}
+		claim0 := &kfclusterv1alpha1.ClusterClaim{}
 		Eventually(func() error {
 			return k8sClient.Get(ctx, types.NamespacedName{Name: claim0Name}, claim0)
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
@@ -475,25 +476,25 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		Expect(k8sClient.Create(ctx, mc)).Should(Succeed())
 		markJoined(mc)
 		Eventually(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: claim0Name}, fetched)).Should(Succeed())
 			g.Expect(fetched.DeletionTimestamp.IsZero()).Should(BeFalse(), "the fulfilled selector's claim should be Terminating")
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 
 		By("the second selector's claim waits for the slot rather than exceeding the budget")
 		Consistently(func() error {
-			return k8sClient.Get(ctx, types.NamespacedName{Name: claim1Name}, &kfplacementv1alpha1.ClusterClaim{})
+			return k8sClient.Get(ctx, types.NamespacedName{Name: claim1Name}, &kfclusterv1alpha1.ClusterClaim{})
 		}, consistentlyDuration, pollInterval).ShouldNot(Succeed(), "the budget must hold while the withdrawn claim lingers")
 
 		By("releasing the finalizer frees the slot for the second selector's claim")
 		Eventually(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: claim0Name}, fetched)).Should(Succeed())
 			fetched.Finalizers = nil
 			g.Expect(k8sClient.Update(ctx, fetched)).Should(Succeed())
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 		Eventually(func() error {
-			return k8sClient.Get(ctx, types.NamespacedName{Name: claim1Name}, &kfplacementv1alpha1.ClusterClaim{})
+			return k8sClient.Get(ctx, types.NamespacedName{Name: claim1Name}, &kfclusterv1alpha1.ClusterClaim{})
 		}, eventuallyTimeout*2, pollInterval).Should(Succeed())
 	})
 
@@ -505,7 +506,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		Expect(k8sClient.Create(ctx, policy)).Should(Succeed())
 
 		wantClaimName := claimName(policy, 0)
-		claim := &kfplacementv1alpha1.ClusterClaim{}
+		claim := &kfclusterv1alpha1.ClusterClaim{}
 		Eventually(func() error {
 			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, claim)
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
@@ -518,7 +519,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		By("deleting the policy withdraws the claim by its reference and keeps the finalizer")
 		Expect(k8sClient.Delete(ctx, policy)).Should(Succeed())
 		Eventually(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, fetched)).Should(Succeed())
 			g.Expect(fetched.DeletionTimestamp.IsZero()).Should(BeFalse(), "cleanup must find the label-stripped claim through its reference")
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
@@ -528,7 +529,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		By("once the claim is released, the policy goes too")
 		Eventually(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, fetched)).Should(Succeed())
 			fetched.Finalizers = nil
 			g.Expect(k8sClient.Update(ctx, fetched)).Should(Succeed())
@@ -544,16 +545,16 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		By("a claim of another policy already holds the deterministic name")
 		squatterRef := policyReference(newPolicy("squatter"))
-		squatter := &kfplacementv1alpha1.ClusterClaim{
+		squatter := &kfclusterv1alpha1.ClusterClaim{
 			ObjectMeta: metav1.ObjectMeta{Name: wantClaimName},
-			Spec:       kfplacementv1alpha1.ClusterClaimSpec{PlacementPolicyRef: squatterRef},
+			Spec:       kfclusterv1alpha1.ClusterClaimSpec{PlacementPolicyRef: squatterRef},
 		}
 		Expect(k8sClient.Create(ctx, squatter)).Should(Succeed())
 		Expect(k8sClient.Create(ctx, policy)).Should(Succeed())
 
 		By("the policy neither adopts, rewrites, nor withdraws it, and counts no claim")
 		Consistently(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, fetched)).Should(Succeed())
 			g.Expect(fetched.DeletionTimestamp.IsZero()).Should(BeTrue(), "the other policy's claim must not be withdrawn")
 			g.Expect(fetched.Spec.PlacementPolicyRef).Should(Equal(squatterRef))
@@ -566,7 +567,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		By("once the name frees up, the policy issues its own claim")
 		Expect(k8sClient.Delete(ctx, squatter)).Should(Succeed())
 		Eventually(func(g Gomega) {
-			fetched := &kfplacementv1alpha1.ClusterClaim{}
+			fetched := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, fetched)).Should(Succeed())
 			g.Expect(claimBelongsTo(fetched, policyReference(policy))).Should(BeTrue())
 		}, eventuallyTimeout*2, pollInterval).Should(Succeed())
@@ -579,7 +580,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 		wantClaimName := claimName(policy, 0)
 		oldTerms := policy.Spec.ClusterSelectors[0].Terms
 		Eventually(func() error {
-			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfplacementv1alpha1.ClusterClaim{})
+			return k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, &kfclusterv1alpha1.ClusterClaim{})
 		}, eventuallyTimeout, pollInterval).Should(Succeed())
 
 		By("the selector is retargeted to another region")
@@ -594,7 +595,7 @@ var _ = Describe("cluster claim lifecycle", Ordered, func() {
 
 		By("the claim is re-issued with the new terms under the same deterministic name")
 		Eventually(func(g Gomega) {
-			claim := &kfplacementv1alpha1.ClusterClaim{}
+			claim := &kfclusterv1alpha1.ClusterClaim{}
 			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: wantClaimName}, claim)).Should(Succeed())
 			g.Expect(claim.Spec.ClusterSelectorTerms).Should(HaveLen(1))
 			g.Expect(claim.Spec.ClusterSelectorTerms[0].MatchLabels).Should(HaveKeyWithValue(testRegionLabel, "mexicocentral"))

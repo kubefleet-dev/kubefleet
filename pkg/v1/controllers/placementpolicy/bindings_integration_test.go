@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	"github.com/kubefleet-dev/kubefleet/pkg/propertyprovider"
 )
@@ -146,7 +147,7 @@ var _ = Describe("placement binding lifecycle", Ordered, func() {
 		// Policy deletion is finalizer-gated on claim cleanup; wait for both to drain.
 		Eventually(func(g Gomega) {
 			g.Expect(errors.IsNotFound(k8sClient.Get(ctx, policyKey, &kfplacementv1alpha1.PlacementPolicy{}))).Should(BeTrue())
-			claims := &kfplacementv1alpha1.ClusterClaimList{}
+			claims := &kfclusterv1alpha1.ClusterClaimList{}
 			g.Expect(k8sClient.List(ctx, claims)).Should(Succeed())
 			g.Expect(claims.Items).Should(BeEmpty())
 		}, eventuallyTimeout, pollInterval).Should(Succeed())

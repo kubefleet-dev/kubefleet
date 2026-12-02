@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	kferrors "github.com/kubefleet-dev/kubefleet/pkg/utils/errors"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/naming"
@@ -54,8 +55,8 @@ const (
 // claimOwnershipLabels returns the labels that select the claims of a policy.
 func claimOwnershipLabels(policy kfplacementv1alpha1.PlacementPolicyAccessor) client.MatchingLabels {
 	return client.MatchingLabels{
-		kfplacementv1alpha1.ClusterClaimPlacementPolicyNameLabel:      naming.LabelValue(policy.GetName()),
-		kfplacementv1alpha1.ClusterClaimPlacementPolicyNamespaceLabel: policy.GetNamespace(),
+		kfclusterv1alpha1.ClusterClaimPlacementPolicyNameLabel:      naming.LabelValue(policy.GetName()),
+		kfclusterv1alpha1.ClusterClaimPlacementPolicyNamespaceLabel: policy.GetNamespace(),
 	}
 }
 
@@ -106,11 +107,11 @@ func desiredClaims(policy kfplacementv1alpha1.PlacementPolicyAccessor, outcomes 
 // claim's cluster is counted toward the selector, so a provisioner is never handed a second claim
 // while the first cluster is still joining -- which would ask it to provision two clusters at once
 // for one selector.
-func claimReadyToRotate(claim *kfplacementv1alpha1.ClusterClaim, outcome *selectorOutcome) bool {
+func claimReadyToRotate(claim *kfclusterv1alpha1.ClusterClaim, outcome *selectorOutcome) bool {
 	if outcome == nil || outcome.satisfiedInFull() {
 		return false
 	}
-	if !meta.IsStatusConditionTrue(claim.Status.Conditions, kfplacementv1alpha1.ClusterClaimCondTypeCompleted) {
+	if !meta.IsStatusConditionTrue(claim.Status.Conditions, kfclusterv1alpha1.ClusterClaimCondTypeCompleted) {
 		return false
 	}
 	provisioned := claim.Status.ProvisionedClusterName
@@ -241,14 +242,14 @@ func (r *Reconciler) reconcileClaims(ctx context.Context, policy kfplacementv1al
 		if _, still := wantedByName[w.name]; !still {
 			continue
 		}
-		claim := &kfplacementv1alpha1.ClusterClaim{
+		claim := &kfclusterv1alpha1.ClusterClaim{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: w.name,
 				// The labels select a policy's claims; spec.placementPolicyRef below carries
 				// the policy's authoritative identity, which a label value cannot always hold.
 				Labels: claimOwnershipLabels(policy),
 			},
-			Spec: kfplacementv1alpha1.ClusterClaimSpec{
+			Spec: kfclusterv1alpha1.ClusterClaimSpec{
 				PlacementPolicyRef:   policyReference(policy),
 				ClusterSelectorTerms: w.terms,
 			},
@@ -290,14 +291,14 @@ func (r *Reconciler) reconcileClaims(ctx context.Context, policy kfplacementv1al
 
 // countUnseenClaims counts, from the API server, the claims of the policy that the given cached list
 // does not show.
-func (r *Reconciler) countUnseenClaims(ctx context.Context, policy kfplacementv1alpha1.PlacementPolicyAccessor, seen []kfplacementv1alpha1.ClusterClaim) (int32, error) {
-	claims := &kfplacementv1alpha1.ClusterClaimList{}
+func (r *Reconciler) countUnseenClaims(ctx context.Context, policy kfplacementv1alpha1.PlacementPolicyAccessor, seen []kfclusterv1alpha1.ClusterClaim) (int32, error) {
+	claims := &kfclusterv1alpha1.ClusterClaimList{}
 	if err := r.uncachedReader.List(ctx, claims); err != nil {
 		return 0, kferrors.NewAPIServerError(err, "failed to list the cluster claims of the policy", false, "placementPolicy", klog.KObj(policy))
 	}
 	var unseen int32
 	for _, claim := range claimsForPolicy(claims.Items, policy) {
-		if !slices.ContainsFunc(seen, func(c kfplacementv1alpha1.ClusterClaim) bool { return c.UID == claim.UID }) {
+		if !slices.ContainsFunc(seen, func(c kfclusterv1alpha1.ClusterClaim) bool { return c.UID == claim.UID }) {
 			unseen++
 		}
 	}
@@ -311,7 +312,7 @@ func (r *Reconciler) countUnseenClaims(ctx context.Context, policy kfplacementv1
 // would stay unfulfilled with nothing saying why. The error ends the round, leaving any later
 // selector's claim to the retry; the budget is a single claim per policy, so nothing is lost.
 func (r *Reconciler) claimNameOccupiedByPolicy(ctx context.Context, name string, policy kfplacementv1alpha1.PlacementPolicyAccessor) (bool, error) {
-	occupant := &kfplacementv1alpha1.ClusterClaim{}
+	occupant := &kfclusterv1alpha1.ClusterClaim{}
 	if err := r.uncachedReader.Get(ctx, client.ObjectKey{Name: name}, occupant); err != nil {
 		if errors.IsNotFound(err) {
 			// Gone since the create; its deletion event re-queues the policy, and that pass
@@ -333,7 +334,7 @@ func (r *Reconciler) claimNameOccupiedByPolicy(ctx context.Context, name string,
 // policy's claims by label -- and a provisioner or user that mutated one would hide the claim from
 // them. The labels are re-asserted here for the same reason the cleanup finalizer is re-asserted
 // while claims exist: out-of-band drift on an object the controller owns should self-heal.
-func (r *Reconciler) reconcileClaimLabels(ctx context.Context, claim *kfplacementv1alpha1.ClusterClaim, policy kfplacementv1alpha1.PlacementPolicyAccessor) error {
+func (r *Reconciler) reconcileClaimLabels(ctx context.Context, claim *kfclusterv1alpha1.ClusterClaim, policy kfplacementv1alpha1.PlacementPolicyAccessor) error {
 	want := claimOwnershipLabels(policy)
 	drifted := false
 	for k, v := range want {
@@ -362,7 +363,7 @@ func (r *Reconciler) reconcileClaimLabels(ctx context.Context, claim *kfplacemen
 // refreshClaimFreshness advances the claim's freshness marker when clusters joined after the
 // last observation; provisioners use the marker to tell that the claim has been re-evaluated
 // and is still wanted.
-func (r *Reconciler) refreshClaimFreshness(ctx context.Context, claim *kfplacementv1alpha1.ClusterClaim, mostRecent metav1.Time) error {
+func (r *Reconciler) refreshClaimFreshness(ctx context.Context, claim *kfclusterv1alpha1.ClusterClaim, mostRecent metav1.Time) error {
 	if mostRecent.IsZero() {
 		return nil
 	}
@@ -396,7 +397,7 @@ func (r *Reconciler) cleanupClaims(ctx context.Context, policy kfplacementv1alph
 	// finalizer over a claim that still exists -- permanently orphaned, since nothing else ever
 	// looks at claims of a gone policy. The claim's spec.placementPolicyRef is immutable, so
 	// every claim is listed and ownership is decided by the reference.
-	claims := &kfplacementv1alpha1.ClusterClaimList{}
+	claims := &kfclusterv1alpha1.ClusterClaimList{}
 	if err := r.uncachedReader.List(ctx, claims); err != nil {
 		wrappedErr := kferrors.NewAPIServerError(err, "failed to list the cluster claims of the deleted policy", false, "placementPolicy", klog.KObj(policy))
 		klog.ErrorS(wrappedErr, "Failed to list cluster claims for the deleted policy", kferrors.Args(wrappedErr)...)
@@ -453,7 +454,7 @@ func (r *Reconciler) ensureFinalizer(ctx context.Context, policy kfplacementv1al
 // kind, namespace, and name, and a version-strict comparison would orphan every outstanding claim
 // the moment the policy API moved to a new version. The group is part of the identity: a claim
 // naming another group's PlacementPolicy is not this policy's.
-func claimBelongsTo(claim *kfplacementv1alpha1.ClusterClaim, ref *kfplacementv1alpha1.ObjectReference) bool {
+func claimBelongsTo(claim *kfclusterv1alpha1.ClusterClaim, ref *kfplacementv1alpha1.ObjectReference) bool {
 	got := claim.Spec.PlacementPolicyRef
 	if got == nil || ref == nil {
 		return false
@@ -475,8 +476,8 @@ func claimBelongsTo(claim *kfplacementv1alpha1.ClusterClaim, ref *kfplacementv1a
 // claims rather than every claim in the fleet. A claim the cache has yet to observe is picked up
 // on the re-queue the claim watch fires, which is why the cache is acceptable here while the
 // finalizer release, whose mistake would be permanent, reads through the uncached reader instead.
-func (r *Reconciler) listClaims(ctx context.Context, policy kfplacementv1alpha1.PlacementPolicyAccessor) ([]kfplacementv1alpha1.ClusterClaim, error) {
-	claims := &kfplacementv1alpha1.ClusterClaimList{}
+func (r *Reconciler) listClaims(ctx context.Context, policy kfplacementv1alpha1.PlacementPolicyAccessor) ([]kfclusterv1alpha1.ClusterClaim, error) {
+	claims := &kfclusterv1alpha1.ClusterClaimList{}
 	if err := r.List(ctx, claims, client.MatchingFields{
 		fieldindexers.ClusterClaimOwnedByPlacementPolicyCustomFieldName: fieldindexers.ClusterClaimOwnedByPlacementPolicyCustomFieldVal(policyReference(policy)),
 	}); err != nil {
@@ -488,9 +489,9 @@ func (r *Reconciler) listClaims(ctx context.Context, policy kfplacementv1alpha1.
 }
 
 // claimsForPolicy returns the claims whose immutable reference names the policy.
-func claimsForPolicy(all []kfplacementv1alpha1.ClusterClaim, policy kfplacementv1alpha1.PlacementPolicyAccessor) []kfplacementv1alpha1.ClusterClaim {
+func claimsForPolicy(all []kfclusterv1alpha1.ClusterClaim, policy kfplacementv1alpha1.PlacementPolicyAccessor) []kfclusterv1alpha1.ClusterClaim {
 	ref := policyReference(policy)
-	owned := make([]kfplacementv1alpha1.ClusterClaim, 0, len(all))
+	owned := make([]kfclusterv1alpha1.ClusterClaim, 0, len(all))
 	for i := range all {
 		if claimBelongsTo(&all[i], ref) {
 			owned = append(owned, all[i])
@@ -509,7 +510,7 @@ func (r *Reconciler) releaseFinalizerIfNoClaims(ctx context.Context, policy kfpl
 	if !controllerutil.ContainsFinalizer(policy, claimCleanupFinalizer) {
 		return nil
 	}
-	claims := &kfplacementv1alpha1.ClusterClaimList{}
+	claims := &kfclusterv1alpha1.ClusterClaimList{}
 	if err := r.uncachedReader.List(ctx, claims); err != nil {
 		wrappedErr := kferrors.NewAPIServerError(err, "failed to list the cluster claims of the policy", false, "placementPolicy", klog.KObj(policy))
 		klog.ErrorS(wrappedErr, "Failed to list cluster claims to release the cleanup finalizer", kferrors.Args(wrappedErr)...)

@@ -148,7 +148,7 @@ rules:
     verbs: ["get", "list", "create", "update", "patch", "delete"]
   {{- end }}
 
-  # The experimental FEP-0001 placement policy APIs (placement.kubefleet.dev and rollout.kubefleet.dev).
+  # The experimental FEP-0001 placement policy APIs (placement.kubefleet.dev, rollout.kubefleet.dev and cluster.kubefleet.dev).
   {{- if .Values.enablePlacementPolicyAPIs }}
   # create/delete: annotation-based placement generates and withdraws policies.
   # patch: auto-rollout records its last attempt in an annotation.
@@ -164,10 +164,10 @@ rules:
   - apiGroups: ["placement.kubefleet.dev"]
     resources: ["placementpolicies/finalizers", "clusterplacementpolicies/finalizers"]
     verbs: ["update"]
-  - apiGroups: ["placement.kubefleet.dev"]
+  - apiGroups: ["cluster.kubefleet.dev"]
     resources: ["clusterclaims"]
     verbs: ["get", "list", "watch", "create", "update", "delete"]
-  - apiGroups: ["placement.kubefleet.dev"]
+  - apiGroups: ["cluster.kubefleet.dev"]
     resources: ["clusterclaims/status"]
     verbs: ["update"]
   - apiGroups: ["placement.kubefleet.dev"]

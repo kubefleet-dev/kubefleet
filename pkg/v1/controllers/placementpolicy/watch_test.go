@@ -31,13 +31,14 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 )
 
-func claimWithRef(ref *kfplacementv1alpha1.ObjectReference) *kfplacementv1alpha1.ClusterClaim {
-	return &kfplacementv1alpha1.ClusterClaim{
+func claimWithRef(ref *kfplacementv1alpha1.ObjectReference) *kfclusterv1alpha1.ClusterClaim {
+	return &kfclusterv1alpha1.ClusterClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: "claim"},
-		Spec:       kfplacementv1alpha1.ClusterClaimSpec{PlacementPolicyRef: ref},
+		Spec:       kfclusterv1alpha1.ClusterClaimSpec{PlacementPolicyRef: ref},
 	}
 }
 
