@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 )
@@ -489,7 +490,12 @@ type ClusterApprovalRequestList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(
-		&ClusterStagedUpdateRun{}, &ClusterStagedUpdateRunList{}, &ClusterStagedUpdateStrategy{}, &ClusterStagedUpdateStrategyList{}, &ClusterApprovalRequest{}, &ClusterApprovalRequestList{},
-	)
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&ClusterStagedUpdateRun{}, &ClusterStagedUpdateRunList{},
+			&ClusterStagedUpdateStrategy{}, &ClusterStagedUpdateStrategyList{},
+			&ClusterApprovalRequest{}, &ClusterApprovalRequestList{},
+		)
+		return nil
+	})
 }

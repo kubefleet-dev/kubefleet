@@ -19,6 +19,7 @@ package v1beta1
 import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -1006,8 +1007,15 @@ func (a *ApprovalRequestList) GetApprovalRequestObjs() []ApprovalRequestObj {
 }
 
 func init() {
-	SchemeBuilder.Register(
-		&ClusterStagedUpdateRun{}, &ClusterStagedUpdateRunList{}, &ClusterStagedUpdateStrategy{}, &ClusterStagedUpdateStrategyList{}, &ClusterApprovalRequest{}, &ClusterApprovalRequestList{},
-		&StagedUpdateRun{}, &StagedUpdateRunList{}, &StagedUpdateStrategy{}, &StagedUpdateStrategyList{}, &ApprovalRequest{}, &ApprovalRequestList{},
-	)
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&ClusterStagedUpdateRun{}, &ClusterStagedUpdateRunList{},
+			&ClusterStagedUpdateStrategy{}, &ClusterStagedUpdateStrategyList{},
+			&ClusterApprovalRequest{}, &ClusterApprovalRequestList{},
+			&StagedUpdateRun{}, &StagedUpdateRunList{},
+			&StagedUpdateStrategy{}, &StagedUpdateStrategyList{},
+			&ApprovalRequest{}, &ApprovalRequestList{},
+		)
+		return nil
+	})
 }

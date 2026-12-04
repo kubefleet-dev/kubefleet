@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // The condition types for the PlacementBinding and ClusterPlacementBinding APIs.
@@ -230,6 +231,11 @@ type ClusterPlacementBindingList struct {
 
 // Set up the API types with the scheme builder.
 func init() {
-	SchemeBuilder.Register(&PlacementBinding{}, &PlacementBindingList{})
-	SchemeBuilder.Register(&ClusterPlacementBinding{}, &ClusterPlacementBindingList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&PlacementBinding{}, &PlacementBindingList{},
+			&ClusterPlacementBinding{}, &ClusterPlacementBindingList{},
+		)
+		return nil
+	})
 }

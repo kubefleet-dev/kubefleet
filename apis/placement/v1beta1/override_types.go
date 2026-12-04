@@ -19,6 +19,7 @@ package v1beta1
 import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // +genclient
@@ -310,8 +311,11 @@ type ResourceOverrideList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(
-		&ClusterResourceOverride{}, &ClusterResourceOverrideList{},
-		&ResourceOverride{}, &ResourceOverrideList{},
-	)
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&ClusterResourceOverride{}, &ClusterResourceOverrideList{},
+			&ResourceOverride{}, &ResourceOverrideList{},
+		)
+		return nil
+	})
 }
