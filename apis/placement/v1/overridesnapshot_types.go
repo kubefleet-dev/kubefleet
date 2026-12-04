@@ -16,7 +16,10 @@ limitations under the License.
 
 package v1
 
-import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
 
 const (
 
@@ -121,8 +124,11 @@ type ResourceOverrideSnapshotList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(
-		&ClusterResourceOverrideSnapshot{}, &ClusterResourceOverrideSnapshotList{},
-		&ResourceOverrideSnapshot{}, &ResourceOverrideSnapshotList{},
-	)
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&ClusterResourceOverrideSnapshot{}, &ClusterResourceOverrideSnapshotList{},
+			&ResourceOverrideSnapshot{}, &ResourceOverrideSnapshotList{},
+		)
+		return nil
+	})
 }

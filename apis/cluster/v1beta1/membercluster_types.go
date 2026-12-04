@@ -21,6 +21,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // +kubebuilder:object:root=true
@@ -261,5 +262,8 @@ func (m *MemberCluster) GetAgentCondition(agentType AgentType, conditionType Age
 }
 
 func init() {
-	SchemeBuilder.Register(&MemberCluster{}, &MemberClusterList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion, &MemberCluster{}, &MemberClusterList{})
+		return nil
+	})
 }

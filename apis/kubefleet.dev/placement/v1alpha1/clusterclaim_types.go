@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 const (
@@ -131,5 +132,8 @@ type ClusterClaimList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&ClusterClaim{}, &ClusterClaimList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion, &ClusterClaim{}, &ClusterClaimList{})
+		return nil
+	})
 }
