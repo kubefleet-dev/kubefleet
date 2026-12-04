@@ -153,9 +153,9 @@ func validateUpdateStagesStatus(existingStageStatus []placementv1beta1.StageUpda
 			return -1, -1, fmt.Errorf("%w: %s", errStagedUpdatedAborted, mismatchErr.Error())
 		}
 		if len(existingStageStatus[curStage].Clusters) != len(newStageStatus[curStage].Clusters) {
-			mismatchErr := fmt.Errorf("the number of clusters in index `%d` stage has changed, new: %d, existing: %d", curStage, len(newStageStatus[curStage].Clusters), len(existingStageStatus[curStage].Clusters))
+			mismatchErr := controller.NewUserError(fmt.Errorf("the number of clusters in index `%d` stage has changed, new: %d, existing: %d", curStage, len(newStageStatus[curStage].Clusters), len(existingStageStatus[curStage].Clusters)))
 			klog.ErrorS(mismatchErr, "The number of clusters in the stage has changed", "updateRun", klog.KObj(updateRun))
-			return -1, -1, fmt.Errorf("%w: %s", errStagedUpdatedAborted, mismatchErr.Error())
+			return -1, -1, fmt.Errorf("%w: %w", errStagedUpdatedAborted, mismatchErr)
 		}
 		// Check that the clusters in the stage are still the same.
 		for j := range existingStageStatus[curStage].Clusters {

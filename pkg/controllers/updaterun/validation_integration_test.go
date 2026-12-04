@@ -36,6 +36,7 @@ import (
 	hubmetrics "github.com/kubefleet-dev/kubefleet/pkg/metrics/hub"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/condition"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller"
 )
 
 var _ = Describe("UpdateRun validation tests", func() {
@@ -360,8 +361,9 @@ var _ = Describe("UpdateRun validation tests", func() {
 				Expect(k8sClient.Update(ctx, targetClusters[0])).Should(Succeed())
 
 				By("Validating the validation failed")
+				failureType = hubmetrics.UpdateRunFailureTypeUserError
 				wantStatus = generateFailedValidationStatus(updateRun, wantStatus)
-				validateClusterStagedUpdateRunStatus(ctx, updateRun, wantStatus, "the number of clusters in index `0` stage has changed")
+				validateClusterStagedUpdateRunStatusWithUserError(ctx, updateRun, wantStatus, "the number of clusters in index `0` stage has changed")
 			})
 
 			It("Should fail to validate if the cluster name has changed in a stage", func() {
@@ -549,6 +551,18 @@ func validateClusterStagedUpdateRunStatus(
 		}
 		return nil
 	}, timeout, interval).Should(Succeed(), "failed to validate the clusterStagedUpdateRun status")
+}
+
+func validateClusterStagedUpdateRunStatusWithUserError(
+	ctx context.Context,
+	updateRun *placementv1beta1.ClusterStagedUpdateRun,
+	want *placementv1beta1.UpdateRunStatus,
+	message string,
+) {
+	validateClusterStagedUpdateRunStatus(ctx, updateRun, want, message)
+	succeedCond := meta.FindStatusCondition(updateRun.Status.Conditions, string(placementv1beta1.StagedUpdateRunConditionSucceeded))
+	Expect(succeedCond).NotTo(BeNil())
+	Expect(succeedCond.Message).To(ContainSubstring(controller.ErrUserError.Error()))
 }
 
 func validateClusterStagedUpdateRunStatusConsistently(
