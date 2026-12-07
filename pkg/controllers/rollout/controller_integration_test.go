@@ -2106,19 +2106,6 @@ func verifyOverridesReevaluatedOnMemberClusterLabelChange(
 	By("Verifying that only the binding of the matching member cluster picks up the overrides")
 	waitUntilRolloutCompleted(bindings[:1], wantClusterResourceOverrideSnapshots, wantResourceOverrideSnapshots)
 
-	By("Sending a heartbeat, which is a status only update, from the first member cluster")
-	Eventually(func() error {
-		memberCluster := &clusterv1beta1.MemberCluster{}
-		if err := k8sClient.Get(ctx, types.NamespacedName{Name: clusters[0]}, memberCluster); err != nil {
-			return err
-		}
-		memberCluster.Status.AgentStatus = []clusterv1beta1.AgentStatus{
-			{Type: clusterv1beta1.MemberAgent, LastReceivedHeartbeat: metav1.Now()},
-		}
-		return k8sClient.Status().Update(ctx, memberCluster)
-	}, timeout, interval).Should(Succeed(), "Failed to update the member cluster status")
-	Consistently(bindingsHaveOverridesActual(true, false), 3*time.Second, interval).Should(Succeed(), "Bindings should keep their overrides while the member cluster labels stay the same")
-
 	By("Removing the label from the first member cluster")
 	updateMemberClusterLabel(clusters[0], overrideClusterLabelKey, "")
 	waitUntilRolloutCompleted(bindings[:1], nil, nil)

@@ -552,7 +552,7 @@ func TestListBindingsFromKey_ClientError(t *testing.T) {
 	}
 }
 
-func TestListBindingsOnClusterFromCache(t *testing.T) {
+func TestListBindingsOnCluster(t *testing.T) {
 	const (
 		clusterName      = "cluster-1"
 		otherClusterName = "cluster-2"
@@ -624,9 +624,9 @@ func TestListBindingsOnClusterFromCache(t *testing.T) {
 			}
 			fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
 
-			gotBindings, err := ListBindingsOnClusterFromCache(context.Background(), fakeClient, tt.clusterName, tt.clusterScoped)
+			gotBindings, err := ListBindingsOnCluster(context.Background(), fakeClient, tt.clusterName, tt.clusterScoped)
 			if err != nil {
-				t.Fatalf("ListBindingsOnClusterFromCache() = %v, want no error", err)
+				t.Fatalf("ListBindingsOnCluster() = %v, want no error", err)
 			}
 			if diff := cmp.Diff(gotBindings, tt.wantBindings,
 				cmpopts.IgnoreFields(metav1.ObjectMeta{}, "ResourceVersion"),
@@ -637,13 +637,13 @@ func TestListBindingsOnClusterFromCache(t *testing.T) {
 					}
 					return b1.GetName() < b2.GetName()
 				})); diff != "" {
-				t.Errorf("ListBindingsOnClusterFromCache() bindings mismatch (-got, +want):\n%s", diff)
+				t.Errorf("ListBindingsOnCluster() bindings mismatch (-got, +want):\n%s", diff)
 			}
 		})
 	}
 }
 
-func TestListBindingsOnClusterFromCache_ClientError(t *testing.T) {
+func TestListBindingsOnCluster_ClientError(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := placementv1beta1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
@@ -654,8 +654,8 @@ func TestListBindingsOnClusterFromCache_ClientError(t *testing.T) {
 
 	for _, clusterScoped := range []bool{true, false} {
 		// A cached List should not fail, so the error is categorized as an unexpected behavior.
-		if _, err := ListBindingsOnClusterFromCache(context.Background(), fakeClient, "cluster-1", clusterScoped); !errors.Is(err, ErrUnexpectedBehavior) {
-			t.Errorf("ListBindingsOnClusterFromCache(clusterScoped=%t) = %v, want error %v", clusterScoped, err, ErrUnexpectedBehavior)
+		if _, err := ListBindingsOnCluster(context.Background(), fakeClient, "cluster-1", clusterScoped); !errors.Is(err, ErrUnexpectedBehavior) {
+			t.Errorf("ListBindingsOnCluster(clusterScoped=%t) = %v, want error %v", clusterScoped, err, ErrUnexpectedBehavior)
 		}
 	}
 }

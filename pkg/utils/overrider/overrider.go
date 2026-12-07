@@ -334,7 +334,7 @@ func PickFromResourceMatchedOverridesForTargetCluster(
 
 	croFiltered := make([]*placementv1beta1.ClusterResourceOverrideSnapshot, 0, len(croList))
 	for i, cro := range croList {
-		matched, err := isClusterMatched(&cluster, cro.Spec.OverrideSpec.Policy)
+		matched, err := IsClusterMatchedByPolicy(&cluster, cro.Spec.OverrideSpec.Policy)
 		if err != nil {
 			klog.ErrorS(err, "Invalid clusterResourceOverride", "clusterResourceOverride", klog.KObj(cro))
 			return nil, nil, controller.NewUnexpectedBehaviorError(err)
@@ -350,7 +350,7 @@ func PickFromResourceMatchedOverridesForTargetCluster(
 
 	roFiltered := make([]*placementv1beta1.ResourceOverrideSnapshot, 0, len(roList))
 	for i, ro := range roList {
-		matched, err := isClusterMatched(&cluster, ro.Spec.OverrideSpec.Policy)
+		matched, err := IsClusterMatchedByPolicy(&cluster, ro.Spec.OverrideSpec.Policy)
 		if err != nil {
 			klog.ErrorS(err, "Invalid resourceOverride", "resourceOverride", klog.KObj(ro))
 			return nil, nil, controller.NewUnexpectedBehaviorError(err)
@@ -378,7 +378,9 @@ func PickFromResourceMatchedOverridesForTargetCluster(
 	return croNames, roNames, nil
 }
 
-func isClusterMatched(cluster *clusterv1beta1.MemberCluster, policy *placementv1beta1.OverridePolicy) (bool, error) {
+// IsClusterMatchedByPolicy checks if the cluster is matched with at least one of the override rules of the policy,
+// which is when the override applies to the cluster.
+func IsClusterMatchedByPolicy(cluster *clusterv1beta1.MemberCluster, policy *placementv1beta1.OverridePolicy) (bool, error) {
 	if policy == nil {
 		return false, errors.New("policy is nil")
 	}

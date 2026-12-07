@@ -866,7 +866,7 @@ func (r *Reconciler) handleMemberClusterUpdated(ctx context.Context, objectOld, 
 
 	affectsAllPlacements, affectedPlacements, err := r.findPlacementsWithOverridesAffected(ctx, oldCluster, newCluster)
 	if err != nil {
-		klog.ErrorS(err, "Failed to find the placements whose overrides are affected by the memberCluster update", "memberCluster", clusterRef)
+		klog.ErrorS(err, "Failed to find the placements whose overrides are affected by the memberCluster update; the placements are not enqueued", "memberCluster", clusterRef)
 		return
 	}
 	if !affectsAllPlacements && len(affectedPlacements) == 0 {
@@ -874,9 +874,9 @@ func (r *Reconciler) handleMemberClusterUpdated(ctx context.Context, objectOld, 
 		return
 	}
 
-	bindings, err := controller.ListBindingsOnClusterFromCache(ctx, r.Client, newCluster.Name, enqueueCRP)
+	bindings, err := controller.ListBindingsOnCluster(ctx, r.Client, newCluster.Name, enqueueCRP)
 	if err != nil {
-		klog.ErrorS(err, "Failed to list the bindings on the updated memberCluster", "memberCluster", clusterRef, "enqueueCRP", enqueueCRP)
+		klog.ErrorS(err, "Failed to list the bindings on the updated memberCluster; the placements are not enqueued", "memberCluster", clusterRef, "enqueueCRP", enqueueCRP)
 		return
 	}
 	for _, binding := range bindings {
@@ -901,10 +901,8 @@ func (r *Reconciler) handleMemberClusterUpdated(ctx context.Context, objectOld, 
 // snapshots that match the old and the new member cluster differently. The returned bool is true
 // if one of those override snapshots does not refer to a placement, as it then applies to all of them.
 func (r *Reconciler) findPlacementsWithOverridesAffected(ctx context.Context, oldCluster, newCluster *clusterv1beta1.MemberCluster) (bool, map[types.NamespacedName]bool, error) {
-	// The lists are only read, so there is no need to deep copy the snapshots out of the cache.
 	listOptions := []client.ListOption{
 		client.MatchingLabels{placementv1beta1.IsLatestSnapshotLabel: strconv.FormatBool(true)},
-		client.UnsafeDisableDeepCopy,
 	}
 	croList := &placementv1beta1.ClusterResourceOverrideSnapshotList{}
 	if err := r.Client.List(ctx, croList, listOptions...); err != nil {
@@ -944,30 +942,18 @@ func (r *Reconciler) findPlacementsWithOverridesAffected(ctx context.Context, ol
 }
 
 // isOverrideMatchChanged returns true if the override policy matches the old and the new member
-// cluster differently. A policy that cannot be evaluated is reported as changed, so that the
-// reconciliation surfaces the error.
+// cluster differently. It uses the same check as the rollout controller does when it picks the
+// override snapshots of a binding. A policy that cannot be evaluated is reported as changed, so
+// that the reconciliation surfaces the error.
+//
+// TODO: a label change that keeps the cluster matched by the override, but by a different rule
+// (or that changes the value of a member cluster label variable used in a patch), is not detected
+// here. The override snapshots of the binding stay the same in that case, so the work generator
+// would not regenerate the Work even if the placement were enqueued.
 func isOverrideMatchChanged(oldCluster, newCluster *clusterv1beta1.MemberCluster, policy *placementv1beta1.OverridePolicy) bool {
-	oldMatched, oldErr := isClusterMatchedByOverridePolicy(oldCluster, policy)
-	newMatched, newErr := isClusterMatchedByOverridePolicy(newCluster, policy)
+	oldMatched, oldErr := overrider.IsClusterMatchedByPolicy(oldCluster, policy)
+	newMatched, newErr := overrider.IsClusterMatchedByPolicy(newCluster, policy)
 	return oldErr != nil || newErr != nil || oldMatched != newMatched
-}
-
-// isClusterMatchedByOverridePolicy returns true if at least one of the override rules selects the
-// member cluster, which is when the rollout controller picks the override snapshot for the cluster.
-func isClusterMatchedByOverridePolicy(cluster *clusterv1beta1.MemberCluster, policy *placementv1beta1.OverridePolicy) (bool, error) {
-	if policy == nil {
-		return false, nil
-	}
-	for _, rule := range policy.OverrideRules {
-		matched, err := overrider.IsClusterMatched(cluster, rule)
-		if err != nil {
-			return false, err
-		}
-		if matched {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // handleClusterResourceOverrideSnapshot parse the clusterResourceOverrideSnapshot label and enqueue the CRP name associated

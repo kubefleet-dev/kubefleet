@@ -731,7 +731,6 @@ func TestHandleMemberClusterUpdated(t *testing.T) {
 				croSnapshot("cro-1", true, crpRef("crp-1"), policyFor(regionSelector)),
 				croSnapshot("cro-2", true, crpRef("crp-2"), policyFor(allClustersSelector)),
 				croSnapshot("cro-3", true, crpRef("crp-2"), policyFor(nil)),
-				croSnapshot("cro-4", true, crpRef("crp-2"), nil),
 				roSnapshot(rpNS, "ro-1", rpRef("rp-1"), policyFor(selectorFor(map[string]string{labelKey: "frontend"}))),
 			},
 		},
@@ -744,6 +743,25 @@ func TestHandleMemberClusterUpdated(t *testing.T) {
 			oldObj:    unlabeledCluster,
 			newObj:    labeledCluster,
 			overrides: []client.Object{croSnapshot("cro-1", false, crpRef("crp-1"), policyFor(tierSelector))},
+		},
+		"label added, the old member cluster has no labels": {
+			oldObj:          memberCluster(nil),
+			newObj:          labeledCluster,
+			overrides:       []client.Object{croSnapshot("cro-1", true, crpRef("crp-1"), policyFor(tierSelector))},
+			wantCRPRequests: []reconcile.Request{request("", "crp-1")},
+		},
+		"label removed, the new member cluster has no labels": {
+			oldObj:          memberCluster(map[string]string{labelKey: labelValue}),
+			newObj:          memberCluster(nil),
+			overrides:       []client.Object{croSnapshot("cro-1", true, crpRef("crp-1"), policyFor(tierSelector))},
+			wantCRPRequests: []reconcile.Request{request("", "crp-1")},
+		},
+		// The API requires a policy; an override without one cannot be evaluated, as in the reconciliation.
+		"label added, an override has no policy": {
+			oldObj:          unlabeledCluster,
+			newObj:          labeledCluster,
+			overrides:       []client.Object{croSnapshot("cro-1", true, crpRef("crp-2"), nil)},
+			wantCRPRequests: []reconcile.Request{request("", "crp-2")},
 		},
 		"label added, an override has an invalid cluster selector": {
 			oldObj:          unlabeledCluster,
