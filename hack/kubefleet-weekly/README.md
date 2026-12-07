@@ -97,8 +97,29 @@ step receives the Slack secret. `post <payload.json>` is an explicit live
 operation, not a preview; prefer the manual workflow for approved live tests.
 Collection never invokes it automatically.
 
+## PR check summary preview
+
 The existing Workflow Lint workflow runs the Node.js tests on helper/workflow
-changes as well as actionlint and the existing release-script checks.
+changes as well as actionlint and the existing release-script checks. Its
+**KubeFleet Weekly tests** job also writes a readable sample digest to the run's
+summary. From a PR, open that check's **Details**, then the workflow run's
+**Summary** to see the sample.
+
+The sample uses fixed, fictional issues, PRs, and usernames passed through the
+same production Slack formatter, including section counts, truncation, and
+overflow links. It does not collect live data, require credentials, or post to
+Slack, and works for fork PRs with the existing read-only workflow permissions.
+GitHub approximates the Slack layout; fonts and spacing are not pixel-identical.
+Manual collection still provides the real JSON payload in its Actions summary.
+
+To print the readable sample locally without authentication:
+
+```powershell
+node hack\kubefleet-weekly\sample-preview.mjs
+```
+
+In Actions it appends to `GITHUB_STEP_SUMMARY`; locally it prints to standard
+output unless that environment variable is set.
 
 ## Failures and disabling
 

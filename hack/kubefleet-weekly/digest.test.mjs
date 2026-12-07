@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { classifyPullRequest, collectDigest, githubQuery, main, postToSlack, renderDigest } from './digest.mjs';
+import { renderSamplePreview } from './sample-preview.mjs';
 
 const now = new Date('2026-12-07T00:00:00Z');
 const count = nodes => ({ totalCount: nodes.length, nodes });
@@ -263,6 +266,53 @@ test('never retries or leaks the webhook on uncertain/rejected delivery', async 
 test('invalid commands never collect or post implicitly', async () => {
   for (const args of [[], ['post'], ['collect', 'one', 'two'], ['send', 'payload.json']]) {
     await assert.rejects(main(args, {}, () => { throw new Error('must not fetch'); }), /Usage:/);
+  }
+});
+
+test('sample summary renders production headings, links, overflow, and warnings without raw JSON', () => {
+  const preview = renderSamplePreview();
+  assert.match(preview, /Sample data only/);
+  assert.match(preview, /fictional, not live GitHub data/);
+  assert.match(preview, /<h2>KubeFleet Weekly<\/h2>/);
+  assert.match(preview, /<h3>Assigned issues needing attention \(7\)<\/h3>/);
+  assert.match(preview, /<h3>PRs needing review \(2\)<\/h3>/);
+  assert.match(preview, /<h3>Approved PRs awaiting maintainer action \(1\)<\/h3>/);
+  assert.match(preview, /<a href="https:\/\/github.com\/kubefleet-dev\/kubefleet\/issues\/10001">#10001<\/a>/);
+  assert.match(preview, /Assigned: sample-maintainer; updated 2026-12-01/);
+  assert.match(preview, /requested: sample-reviewer/);
+  assert.match(preview, /2 more not shown/);
+  assert.match(preview, /Approval is not proof of passing checks or mergeability/);
+  assert.doesNotMatch(preview, /"blocks"|<https:|<pre>/);
+});
+
+test('sample summary preserves the formatted content and safely escapes injected HTML and links', () => {
+  const payload = renderDigest(digest({ assigned: [issue(1, {
+    title: '<script>bad</script> & "quotes" [click](javascript:bad) <!channel>',
+  })] }));
+  const preview = renderSamplePreview(payload);
+  assert.match(preview, /Assigned issues needing attention \(1\)/);
+  assert.match(preview, /PRs needing review \(0\)/);
+  assert.match(preview, /None\./);
+  assert.match(preview, /&lt;script&gt;bad&lt;\/script&gt; &amp; &quot;quotes&quot;/);
+  assert.match(preview, /&lt;!channel&gt;/);
+  assert.doesNotMatch(preview, /<script>|href="javascript:|<!channel>/);
+  assert.throws(() => renderSamplePreview({ blocks: [{ type: 'unknown' }] }), /Unsupported Slack block/);
+});
+
+test('sample command appends its readable summary without using network access or credentials', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'kubefleet-weekly-'));
+  try {
+    const summary = path.join(dir, 'summary.md');
+    execFileSync(process.execPath, [
+      '--input-type=module', '--eval',
+      `import { pathToFileURL } from 'node:url';
+       globalThis.fetch = () => { throw new Error('Sample preview must not use the network'); };
+       await import(pathToFileURL(process.argv[1]).href);`,
+      fileURLToPath(new URL('./sample-preview.mjs', import.meta.url)),
+    ], { env: { GITHUB_STEP_SUMMARY: summary } });
+    assert.equal(await readFile(summary, 'utf8'), renderSamplePreview());
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
