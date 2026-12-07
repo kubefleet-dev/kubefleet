@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -4689,6 +4690,92 @@ func TestProcessApplyStrategyUpdates(t *testing.T) {
 					cmpopts.IgnoreFields(metav1.ObjectMeta{}, "ResourceVersion"),
 				); diff != "" {
 					t.Errorf("updated binding mismatch (-got, +want):\n%s", diff)
+				}
+			}
+		})
+	}
+}
+
+func TestRequeueForCleanUp(t *testing.T) {
+	tests := map[string]struct {
+		result                    reconcile.Result
+		clustersWaitingForCleanUp []string
+		want                      reconcile.Result
+	}{
+		"no cluster is waiting, the result is not changed": {
+			result: reconcile.Result{RequeueAfter: time.Minute},
+			want:   reconcile.Result{RequeueAfter: time.Minute},
+		},
+		"no cluster is waiting and there is no requeue": {
+			result: reconcile.Result{},
+			want:   reconcile.Result{},
+		},
+		"a cluster is waiting and there is no requeue": {
+			result:                    reconcile.Result{},
+			clustersWaitingForCleanUp: []string{cluster1},
+			want:                      reconcile.Result{RequeueAfter: cleanUpRequeueInterval},
+		},
+		"a cluster is waiting and the requeue is later than the clean up interval": {
+			result:                    reconcile.Result{RequeueAfter: time.Minute},
+			clustersWaitingForCleanUp: []string{cluster1},
+			want:                      reconcile.Result{RequeueAfter: cleanUpRequeueInterval},
+		},
+		"a cluster is waiting and the requeue is sooner than the clean up interval": {
+			result:                    reconcile.Result{RequeueAfter: time.Second},
+			clustersWaitingForCleanUp: []string{cluster1},
+			want:                      reconcile.Result{RequeueAfter: time.Second},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := requeueForCleanUp(tt.result, sets.New(tt.clustersWaitingForCleanUp...))
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("requeueForCleanUp() mismatch (-want, +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestBindingsNotWaitingForCleanUp(t *testing.T) {
+	allBindings := controller.ConvertCRBArrayToBindingObjs([]*placementv1beta1.ClusterResourceBinding{
+		setDeletionTimeStampForBinding(generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1)),
+		generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, "snapshot-1", cluster1),
+		generateClusterResourceBinding(placementv1beta1.BindingStateBound, "snapshot-1", cluster2),
+		generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster3),
+	})
+	tests := map[string]struct {
+		clustersWaitingForCleanUp []string
+		// wantIndexes are the indexes of the bindings in allBindings that are kept.
+		wantIndexes []int
+	}{
+		"no cluster is waiting, all the bindings are kept": {
+			wantIndexes: []int{0, 1, 2, 3},
+		},
+		"only the non-deleting binding on the waiting cluster is left out": {
+			clustersWaitingForCleanUp: []string{cluster1},
+			wantIndexes:               []int{0, 2, 3},
+		},
+		"the non-deleting bindings on all the waiting clusters are left out": {
+			clustersWaitingForCleanUp: []string{cluster1, cluster3},
+			wantIndexes:               []int{0, 2},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			waiting := sets.New(tt.clustersWaitingForCleanUp...)
+			got := bindingsNotWaitingForCleanUp(allBindings, waiting)
+			want := make([]placementv1beta1.BindingObj, 0, len(tt.wantIndexes))
+			for _, idx := range tt.wantIndexes {
+				want = append(want, allBindings[idx])
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("bindingsNotWaitingForCleanUp() mismatch (-want, +got):\n%s", diff)
+			}
+			// isWaitingForCleanUp must agree with the filter on every binding.
+			for i, binding := range allBindings {
+				wantWaiting := !slices.Contains(tt.wantIndexes, i)
+				if gotWaiting := isWaitingForCleanUp(binding, waiting); gotWaiting != wantWaiting {
+					t.Errorf("isWaitingForCleanUp(binding %d) = %t, want %t", i, gotWaiting, wantWaiting)
 				}
 			}
 		})
