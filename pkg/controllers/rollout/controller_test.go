@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -560,10 +561,10 @@ func validateEnqueueBehavior(t *testing.T, queue *controllertest.Queue, wantEnqu
 	}
 }
 
-func TestWaitForResourcesToCleanUp(t *testing.T) {
+func TestFindClustersWaitingForCleanUp(t *testing.T) {
 	tests := map[string]struct {
 		allBindings []*placementv1beta1.ClusterResourceBinding
-		wantWait    bool
+		want        []string
 		wantErr     bool
 	}{
 		"test deleting binding block schedule binding on the same cluster": {
@@ -571,8 +572,14 @@ func TestWaitForResourcesToCleanUp(t *testing.T) {
 				generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, "snapshot-1", cluster1),
 				setDeletionTimeStampForBinding(generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1)),
 			},
-			wantWait: true,
-			wantErr:  false,
+			want: []string{cluster1},
+		},
+		"test deleting binding block unscheduled binding on the same cluster": {
+			allBindings: []*placementv1beta1.ClusterResourceBinding{
+				generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1),
+				setDeletionTimeStampForBinding(generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1)),
+			},
+			want: []string{cluster1},
 		},
 		"test deleting binding not block binding on different cluster": {
 			allBindings: []*placementv1beta1.ClusterResourceBinding{
@@ -580,47 +587,56 @@ func TestWaitForResourcesToCleanUp(t *testing.T) {
 				setDeletionTimeStampForBinding(generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster2)),
 				generateClusterResourceBinding(placementv1beta1.BindingStateBound, "snapshot-1", cluster3),
 			},
-			wantWait: false,
-			wantErr:  false,
+			want: []string{},
+		},
+		"test only the clusters with a deleting binding wait when the other clusters have none": {
+			allBindings: []*placementv1beta1.ClusterResourceBinding{
+				generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, "snapshot-1", cluster1),
+				setDeletionTimeStampForBinding(generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1)),
+				generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, "snapshot-1", cluster2),
+				generateClusterResourceBinding(placementv1beta1.BindingStateBound, "snapshot-1", cluster3),
+				generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster4),
+				setDeletionTimeStampForBinding(generateClusterResourceBinding(placementv1beta1.BindingStateBound, "snapshot-1", cluster4)),
+			},
+			want: []string{cluster1, cluster4},
 		},
 		"test deleting binding cannot co-exsit with a bound binding on same cluster": {
 			allBindings: []*placementv1beta1.ClusterResourceBinding{
 				setDeletionTimeStampForBinding(generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1)),
 				generateClusterResourceBinding(placementv1beta1.BindingStateBound, "snapshot-1", cluster1),
 			},
-			wantWait: false,
-			wantErr:  true,
+			wantErr: true,
 		},
 		"test no two non-deleting binding can co-exsit on same cluster, case one": {
 			allBindings: []*placementv1beta1.ClusterResourceBinding{
 				generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, "snapshot-2", cluster1),
 				generateClusterResourceBinding(placementv1beta1.BindingStateBound, "snapshot-1", cluster1),
 			},
-			wantWait: false,
-			wantErr:  true,
+			wantErr: true,
 		},
 		"test no two non-deleting binding can co-exsit on same cluster, case two": {
 			allBindings: []*placementv1beta1.ClusterResourceBinding{
 				generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, "snapshot-2", cluster1),
 				generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1),
 			},
-			wantWait: false,
-			wantErr:  true,
+			wantErr: true,
 		},
 	}
 	for name, tt := range tests {
 		crp := &placementv1beta1.ClusterResourcePlacement{}
 		t.Run(name, func(t *testing.T) {
-			gotWait, err := waitForResourcesToCleanUp(controller.ConvertCRBArrayToBindingObjs(tt.allBindings), crp)
+			got, err := findClustersWaitingForCleanUp(controller.ConvertCRBArrayToBindingObjs(tt.allBindings), crp)
 			if (err != nil) != tt.wantErr {
-				t.Errorf("waitForResourcesToCleanUp test `%s` error = %v, wantErr %v", name, err, tt.wantErr)
+				t.Fatalf("findClustersWaitingForCleanUp() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
+				if !errors.Is(err, controller.ErrUnexpectedBehavior) {
+					t.Errorf("findClustersWaitingForCleanUp() error = %v, want an unexpected behavior error", err)
+				}
 				return
 			}
-			if err != nil && !errors.Is(err, controller.ErrUnexpectedBehavior) {
-				t.Errorf("waitForResourcesToCleanUp test `%s` get an unexpected error = %v", name, err)
-			}
-			if gotWait != tt.wantWait {
-				t.Errorf("waitForResourcesToCleanUp test `%s` gotWait = %v, wantWait %v", name, gotWait, tt.wantWait)
+			if diff := cmp.Diff(tt.want, sets.List(got), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("findClustersWaitingForCleanUp() mismatch (-want, +got):\n%s", diff)
 			}
 		})
 	}
@@ -1227,6 +1243,7 @@ func TestPickBindingsToRoll(t *testing.T) {
 		matchedCROs                 []*placementv1beta1.ClusterResourceOverrideSnapshot
 		matchedROs                  []*placementv1beta1.ResourceOverrideSnapshot
 		clusters                    []clusterv1beta1.MemberCluster
+		clustersWaitingForCleanUp   []string
 		wantTobeUpdatedBindings     []int
 		wantDesiredBindingsSpec     []placementv1beta1.ResourceBindingSpec // used to construct the want toBeUpdatedBindings
 		wantStaleUnselectedBindings []int
@@ -2060,6 +2077,112 @@ func TestPickBindingsToRoll(t *testing.T) {
 			wantNeedRoll: true,
 			wantWaitTime: 0,
 		},
+		"test scheduled binding on a cluster waiting for clean up is held back while the others are bound - rollout allowed": {
+			allBindingsFunc: func() []*placementv1beta1.ClusterResourceBinding {
+				return []*placementv1beta1.ClusterResourceBinding{
+					setDeletionTimeStampForBinding(generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1)),
+					generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, "snapshot-1", cluster1),
+					generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, "snapshot-1", cluster2),
+					generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, "snapshot-1", cluster3),
+				}
+			},
+			latestResourceSnapshotName: "snapshot-1",
+			crp: clusterResourcePlacementForTest("test",
+				createPlacementPolicyForTest(placementv1beta1.PickAllPlacementType, 0),
+				createPlacementRolloutStrategyForTest(placementv1beta1.RollingUpdateRolloutStrategyType, generateDefaultRollingUpdateConfig(), nil)),
+			clustersWaitingForCleanUp:   []string{cluster1},
+			wantTobeUpdatedBindings:     []int{2, 3}, // the scheduled binding on cluster1 waits for the deleting binding to go away.
+			wantStaleUnselectedBindings: []int{},
+			wantDesiredBindingsSpec: []placementv1beta1.ResourceBindingSpec{
+				{},
+				{},
+				{
+					State:                placementv1beta1.BindingStateBound,
+					TargetCluster:        cluster2,
+					ResourceSnapshotName: "snapshot-1",
+				},
+				{
+					State:                placementv1beta1.BindingStateBound,
+					TargetCluster:        cluster3,
+					ResourceSnapshotName: "snapshot-1",
+				},
+			},
+			wantNeedRoll: true,
+			wantWaitTime: defaultUnavailablePeriod * time.Second,
+		},
+		"test unscheduled binding on a cluster waiting for clean up is held back while the others are removed - rollout allowed": {
+			allBindingsFunc: func() []*placementv1beta1.ClusterResourceBinding {
+				return []*placementv1beta1.ClusterResourceBinding{
+					setDeletionTimeStampForBinding(generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1)),
+					generateReadyClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1),
+					generateReadyClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster2),
+				}
+			},
+			latestResourceSnapshotName: "snapshot-1",
+			crp: clusterResourcePlacementForTest("test",
+				createPlacementPolicyForTest(placementv1beta1.PickAllPlacementType, 0),
+				createPlacementRolloutStrategyForTest(placementv1beta1.RollingUpdateRolloutStrategyType, generateDefaultRollingUpdateConfig(), nil)),
+			clustersWaitingForCleanUp:   []string{cluster1},
+			wantTobeUpdatedBindings:     []int{2}, // the unscheduled binding on cluster1 waits for the deleting binding to go away.
+			wantStaleUnselectedBindings: []int{},
+			wantDesiredBindingsSpec: []placementv1beta1.ResourceBindingSpec{
+				{},
+				{},
+				{},
+			},
+			wantNeedRoll: true,
+			wantWaitTime: defaultUnavailablePeriod * time.Second,
+		},
+		"test only bindings on clusters waiting for clean up are left - rollout not needed": {
+			allBindingsFunc: func() []*placementv1beta1.ClusterResourceBinding {
+				return []*placementv1beta1.ClusterResourceBinding{
+					setDeletionTimeStampForBinding(generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1)),
+					generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, "snapshot-1", cluster1),
+				}
+			},
+			latestResourceSnapshotName: "snapshot-1",
+			crp: clusterResourcePlacementForTest("test",
+				createPlacementPolicyForTest(placementv1beta1.PickAllPlacementType, 0),
+				createPlacementRolloutStrategyForTest(placementv1beta1.RollingUpdateRolloutStrategyType, generateDefaultRollingUpdateConfig(), nil)),
+			clustersWaitingForCleanUp:   []string{cluster1},
+			wantTobeUpdatedBindings:     []int{},
+			wantStaleUnselectedBindings: []int{},
+			wantNeedRoll:                false,
+		},
+		"test a scheduled binding waiting for clean up still counts towards the target number, PickAll - rollout allowed": {
+			allBindingsFunc: func() []*placementv1beta1.ClusterResourceBinding {
+				return []*placementv1beta1.ClusterResourceBinding{
+					setDeletionTimeStampForBinding(generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1)),
+					generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, "snapshot-1", cluster1),
+					generateReadyClusterResourceBinding(placementv1beta1.BindingStateBound, "snapshot-1", cluster2),
+				}
+			},
+			latestResourceSnapshotName: "snapshot-2",
+			crp: clusterResourcePlacementForTest("test",
+				createPlacementPolicyForTest(placementv1beta1.PickAllPlacementType, 0),
+				createPlacementRolloutStrategyForTest(placementv1beta1.RollingUpdateRolloutStrategyType, &placementv1beta1.RollingUpdateConfig{
+					MaxUnavailable:           &intstr.IntOrString{Type: intstr.String, StrVal: "50%"},
+					MaxSurge:                 &intstr.IntOrString{Type: intstr.Int, IntVal: 0},
+					UnavailablePeriodSeconds: new(int(defaultUnavailablePeriod)),
+				}, nil)),
+			clustersWaitingForCleanUp: []string{cluster1},
+			// The target number is 2 (both scheduler targeted bindings), so maxUnavailable is 50% of 2 = 1 and one binding must stay available.
+			// Only one binding is ready, so the bound binding cannot be updated yet. If the held back binding were not counted, the target
+			// would be 1, no binding would have to stay available, and the bound binding would be updated too early.
+			wantTobeUpdatedBindings:     []int{},
+			wantStaleUnselectedBindings: []int{2},
+			wantDesiredBindingsSpec: []placementv1beta1.ResourceBindingSpec{
+				{},
+				{},
+				{
+					State:                placementv1beta1.BindingStateBound,
+					TargetCluster:        cluster2,
+					ResourceSnapshotName: "snapshot-2",
+				},
+			},
+			wantNeedRoll: true,
+			wantWaitTime: defaultUnavailablePeriod * time.Second,
+		},
 		"test overrides and the cluster is not found": {
 			allBindingsFunc: func() []*placementv1beta1.ClusterResourceBinding {
 				return []*placementv1beta1.ClusterResourceBinding{
@@ -2786,7 +2909,7 @@ func TestPickBindingsToRoll(t *testing.T) {
 				},
 			}
 			allBindings := tt.allBindingsFunc()
-			gotUpdatedBindings, gotStaleUnselectedBindings, gotUpToDateBoundBindings, gotNeedRoll, gotWaitTime, err := r.pickBindingsToRoll(context.Background(), controller.ConvertCRBArrayToBindingObjs(tt.allBindingsFunc()), resourceSnapshot, tt.crp, tt.matchedCROs, tt.matchedROs)
+			gotUpdatedBindings, gotStaleUnselectedBindings, gotUpToDateBoundBindings, gotNeedRoll, gotWaitTime, err := r.pickBindingsToRoll(context.Background(), controller.ConvertCRBArrayToBindingObjs(tt.allBindingsFunc()), resourceSnapshot, tt.crp, tt.matchedCROs, tt.matchedROs, sets.New(tt.clustersWaitingForCleanUp...))
 			if (err != nil) != (tt.wantErr != nil) || err != nil && !errors.Is(err, tt.wantErr) {
 				t.Fatalf("pickBindingsToRoll() error = %v, wantErr %v", err, tt.wantErr)
 			}
