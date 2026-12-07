@@ -296,6 +296,15 @@ func (r *Reconciler) generateStagesByStrategy(
 		return fmt.Errorf("%w: %s", errValidationFailed, invalidBeforeStageErr.Error())
 	}
 
+	// An update strategy without any stage cannot update any cluster. Reject it here; otherwise the updateRun would
+	// record an empty list of stages, which is dropped from the status, and would be aborted on the next reconciliation.
+	if len(updateStrategySpec.Stages) == 0 {
+		noStageErr := controller.NewUserError(fmt.Errorf("the updateStrategy `%s` has no stages", strategyKey))
+		klog.ErrorS(noStageErr, "Failed to compute the stages", "updateStrategy", strategyKey, "updateRun", updateRunRef)
+		// no more retries here.
+		return fmt.Errorf("%w: %s", errValidationFailed, noStageErr.Error())
+	}
+
 	// Compute the update stages.
 	if err := r.computeRunStageStatus(ctx, scheduledBindings, updateRun); err != nil {
 		return err

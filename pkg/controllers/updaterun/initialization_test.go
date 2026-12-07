@@ -211,6 +211,35 @@ func TestGenerateStagesByStrategy_InvalidDeleteStageTasks(t *testing.T) {
 	}
 }
 
+func TestGenerateStagesByStrategy_NoStages(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := placementv1beta1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	strategy := &placementv1beta1.ClusterStagedUpdateStrategy{
+		ObjectMeta: metav1.ObjectMeta{Name: "no-stages-strategy"},
+		Spec:       placementv1beta1.UpdateStrategySpec{Stages: []placementv1beta1.StageConfig{}},
+	}
+	for _, policy := range []placementv1beta1.UnmatchedClusterPolicy{placementv1beta1.UnmatchedClusterPolicyFail, placementv1beta1.UnmatchedClusterPolicySkip} {
+		t.Run(string(policy), func(t *testing.T) {
+			r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(strategy).Build()}
+			updateRun := &placementv1beta1.ClusterStagedUpdateRun{
+				ObjectMeta: metav1.ObjectMeta{Name: "no-stages-run", Generation: 1},
+				Spec:       placementv1beta1.UpdateRunSpec{StagedUpdateStrategyName: strategy.Name, UnmatchedClusterPolicy: policy},
+			}
+
+			err := r.generateStagesByStrategy(context.Background(), nil, nil, updateRun)
+			if !errors.Is(err, errValidationFailed) {
+				t.Fatalf("generateStagesByStrategy() error = %v, want %v", err, errValidationFailed)
+			}
+			wantErrMsg := "the updateStrategy `/no-stages-strategy` has no stages"
+			if !strings.Contains(err.Error(), wantErrMsg) {
+				t.Errorf("generateStagesByStrategy() error = %v, want an error containing %q", err, wantErrMsg)
+			}
+		})
+	}
+}
+
 func TestRecordOverrideSnapshots(t *testing.T) {
 	const (
 		placementName = "test-placement"
@@ -449,7 +478,7 @@ func TestComputeRunStageStatus_UnmatchedClusters(t *testing.T) {
 			updateRun := &placementv1beta1.ClusterStagedUpdateRun{
 				ObjectMeta: metav1.ObjectMeta{Name: testRunName},
 				Spec: placementv1beta1.UpdateRunSpec{
-					StagedUpdateStrategyName: "test-strategy",
+					StagedUpdateStrategyName: "unmatched-clusters-strategy",
 					UnmatchedClusterPolicy:   tt.policy,
 				},
 				Status: placementv1beta1.UpdateRunStatus{
@@ -511,6 +540,32 @@ func TestInitializationSucceededMessage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := initializationSucceededMessage(tt.status); got != tt.want {
 				t.Errorf("initializationSucceededMessage() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestUpdateRunSucceededMessage(t *testing.T) {
+	tests := []struct {
+		name   string
+		status *placementv1beta1.UpdateRunStatus
+		want   string
+	}{
+		{
+			name:   "no unmatched clusters",
+			status: &placementv1beta1.UpdateRunStatus{},
+			want:   "All stages are completed successfully",
+		},
+		{
+			name:   "some unmatched clusters",
+			status: &placementv1beta1.UpdateRunStatus{UnmatchedClusters: []string{"member-a", "member-b", "member-c"}},
+			want:   "All stages are completed successfully; 3 cluster(s) that match no stage were skipped and not updated (see the unmatchedClusters field in the status)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := updateRunSucceededMessage(tt.status); got != tt.want {
+				t.Errorf("updateRunSucceededMessage() = %q, want %q", got, tt.want)
 			}
 		})
 	}

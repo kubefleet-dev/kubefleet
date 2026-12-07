@@ -145,7 +145,10 @@ func validateUnmatchedClusters(existingUnmatchedClusters []string, updateRun pla
 	if slices.Equal(existingUnmatchedClusters, newUnmatchedClusters) {
 		return nil
 	}
-	mismatchErr := controller.NewUserError(fmt.Errorf("the clusters that are not placed in any stage have changed, new: %d, existing: %d", len(newUnmatchedClusters), len(existingUnmatchedClusters)))
+	// Only show the first 10 clusters of each list in the error message; the names are needed to tell a swap from a no-op.
+	mismatchErr := controller.NewUserError(fmt.Errorf("the clusters that are not placed in any stage have changed, new: total %d, showing up to 10: [%s], existing: total %d, showing up to 10: [%s]",
+		len(newUnmatchedClusters), strings.Join(newUnmatchedClusters[:min(10, len(newUnmatchedClusters))], ", "),
+		len(existingUnmatchedClusters), strings.Join(existingUnmatchedClusters[:min(10, len(existingUnmatchedClusters))], ", ")))
 	klog.ErrorS(mismatchErr, "The clusters that are not placed in any stage have changed", "updateRun", klog.KObj(updateRun),
 		"newClusters", strings.Join(newUnmatchedClusters, ", "), "existingClusters", strings.Join(existingUnmatchedClusters, ", "))
 	return fmt.Errorf("%w: %w", errStagedUpdatedAborted, mismatchErr)
