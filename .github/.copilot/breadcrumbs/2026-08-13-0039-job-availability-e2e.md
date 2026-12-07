@@ -25,3 +25,10 @@ when it has completed rather than when it has been applied.
 ## Follow-ups
 
 - Update the Job section of the safe rollout docs (website repository) to match.
+- The FEP-0001 work applier (`pkg/v1/controllers/workapplier`) has its own availability tracker, which still
+  reports a Job as not trackable. Track Jobs there once the semantics above are settled.
+- The upgrade test suite (`test/upgrade`, its workflow is disabled at the moment) uses Jobs as its untrackable
+  resources. With an upgraded member agent the Jobs are tracked, so the suite needs another resource type,
+  e.g., a CronJob.
+- A Job with `ttlSecondsAfterFinished` is deleted after it finishes and the work applier creates it again. This
+  is not new, but the placement now goes back to not available every time the Job runs again.

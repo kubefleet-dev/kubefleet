@@ -212,7 +212,7 @@ func trackJobAvailability(inMemberClusterObj *unstructured.Unstructured) (Manife
 	// Check if the job is available.
 	//
 	// A job is available once it has completed. A failed job is terminal and never becomes available;
-	// Fleet reports it as not yet available, the same as any other workload that fails to become ready.
+	// KubeFleet reports it as not yet available, the same as any other workload that fails to become ready.
 	// Note that a job cannot be completed and failed at the same time.
 	for _, cond := range job.Status.Conditions {
 		if cond.Status != corev1.ConditionTrue {
@@ -230,7 +230,7 @@ func trackJobAvailability(inMemberClusterObj *unstructured.Unstructured) (Manife
 	}
 
 	// A suspended job does not run until it is resumed, e.g., by a job queueing system in the member cluster,
-	// so there is nothing for Fleet to wait for.
+	// so there is nothing for KubeFleet to wait for.
 	if ptr.Deref(job.Spec.Suspend, false) {
 		klog.V(2).InfoS("Job is suspended, consider it to be immediately available", "job", klog.KObj(inMemberClusterObj))
 		return AvailabilityResultTypeAvailable, nil
@@ -248,7 +248,7 @@ func trackServiceAvailability(inMemberClusterObj *unstructured.Unstructured) (Ma
 	switch svc.Spec.Type {
 	// The default service type is ClusterIP.
 	case "", corev1.ServiceTypeClusterIP, corev1.ServiceTypeNodePort:
-		// Fleet considers a ClusterIP or NodePort service to be available if it has at least one
+		// KubeFleet considers a ClusterIP or NodePort service to be available if it has at least one
 		// IP assigned.
 		if len(svc.Spec.ClusterIPs) > 0 && len(svc.Spec.ClusterIPs[0]) > 0 {
 			klog.V(2).InfoS("Service is available", "service", klog.KObj(inMemberClusterObj), "serviceType", svc.Spec.Type)
@@ -257,7 +257,7 @@ func trackServiceAvailability(inMemberClusterObj *unstructured.Unstructured) (Ma
 		klog.V(2).InfoS("Service is not ready yet, will check later to see if it becomes available", "service", klog.KObj(inMemberClusterObj), "serviceType", svc.Spec.Type)
 		return AvailabilityResultTypeNotYetAvailable, nil
 	case corev1.ServiceTypeLoadBalancer:
-		// Fleet considers a loadBalancer service to be available if it has at least one load
+		// KubeFleet considers a loadBalancer service to be available if it has at least one load
 		// balancer IP or hostname assigned.
 		if len(svc.Status.LoadBalancer.Ingress) > 0 &&
 			(len(svc.Status.LoadBalancer.Ingress[0].IP) > 0 || len(svc.Status.LoadBalancer.Ingress[0].Hostname) > 0) {
@@ -268,7 +268,7 @@ func trackServiceAvailability(inMemberClusterObj *unstructured.Unstructured) (Ma
 		return AvailabilityResultTypeNotYetAvailable, nil
 	}
 
-	// Fleet does not know how to track the availability of an ExternalName service.
+	// KubeFleet does not know how to track the availability of an ExternalName service.
 	klog.V(2).InfoS("Cannot determine the availability of external name services; untrack its availability", "service", klog.KObj(inMemberClusterObj))
 	return AvailabilityResultTypeNotTrackable, nil
 }

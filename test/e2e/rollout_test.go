@@ -661,7 +661,7 @@ var _ = Describe("placing wrapped resources using a CRP", Ordered, func() {
 		var wantSelectedResources []placementv1beta1.ResourceIdentifier
 		var longRunningJobIdentifier placementv1beta1.ResourceIdentifier
 		var testJob, longRunningJob batchv1.Job
-		// It takes a while for Fleet to find out that a job has completed, as it checks with a backoff.
+		// It takes a while for KubeFleet to find out that a job has completed, as it checks with a backoff.
 		jobEventuallyDuration := 3 * workloadEventuallyDuration
 
 		BeforeAll(func() {

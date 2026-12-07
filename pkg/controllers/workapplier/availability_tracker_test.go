@@ -44,7 +44,7 @@ import (
 )
 
 var (
-	// cronJobGVR is the GVR of a resource that Fleet cannot track the availability of.
+	// cronJobGVR is the GVR of a resource that KubeFleet cannot track the availability of.
 	cronJobGVR = schema.GroupVersionResource{
 		Group:    "batch",
 		Version:  "v1",

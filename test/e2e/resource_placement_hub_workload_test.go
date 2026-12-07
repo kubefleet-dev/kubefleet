@@ -119,7 +119,7 @@ var _ = Describe("placing workloads using a CRP with PickAll policy", Label("res
 		}
 		crpKey := types.NamespacedName{Name: crpName}
 		crpStatusUpdatedActual := customizedPlacementStatusUpdatedActual(crpKey, wantSelectedResources, allMemberClusterNames, nil, "0", true)
-		// It takes a while for Fleet to find out that the job has completed, as it checks with a backoff.
+		// It takes a while for KubeFleet to find out that the job has completed, as it checks with a backoff.
 		Eventually(crpStatusUpdatedActual, 3*workloadEventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to update CRP status as expected")
 	})
 

@@ -737,7 +737,7 @@ var _ = Describe("placing namespaced scoped resources using a RP with rollout", 
 		workNamespace := appNamespace()
 		var wantSelectedResources, wantSelectedResourcesWithLongRunningJob []placementv1beta1.ResourceIdentifier
 		var longRunningJob batchv1.Job
-		// It takes a while for Fleet to find out that a job has completed, as it checks with a backoff.
+		// It takes a while for KubeFleet to find out that a job has completed, as it checks with a backoff.
 		jobEventuallyDuration := 3 * workloadEventuallyDuration
 
 		BeforeAll(func() {
