@@ -31,7 +31,8 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
-	clusterinventory "sigs.k8s.io/cluster-inventory-api/apis/v1alpha2"
+	clusterinventoryv1alpha1 "sigs.k8s.io/cluster-inventory-api/apis/v1alpha1"
+	clusterinventoryv1alpha2 "sigs.k8s.io/cluster-inventory-api/apis/v1alpha2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -83,7 +84,8 @@ func init() {
 	utilruntime.Must(placementv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(kfplacementv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(kfrolloutv1alpha1.AddToScheme(scheme))
-	utilruntime.Must(clusterinventory.AddToScheme(scheme))
+	utilruntime.Must(clusterinventoryv1alpha2.AddToScheme(scheme))
+	utilruntime.Must(clusterinventoryv1alpha1.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 	klog.InitFlags(nil)
 }

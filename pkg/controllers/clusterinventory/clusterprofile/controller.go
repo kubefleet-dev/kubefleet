@@ -20,16 +20,19 @@ package clusterprofile
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"time"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	clientcmdv1 "k8s.io/client-go/tools/clientcmd/api/v1"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
-	clusterinventory "sigs.k8s.io/cluster-inventory-api/apis/v1alpha2"
+	clusterinventory "sigs.k8s.io/cluster-inventory-api/apis/v1alpha1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -128,6 +131,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	// Retrieve the corresponding ClusterProfile object. If the object does not exist, create it.
+	// Write through v1alpha1 to preserve status.credentialProviders, even on metadata updates.
 	cp := &clusterinventory.ClusterProfile{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: r.ClusterProfileNamespace,
@@ -197,26 +201,36 @@ func (r *Reconciler) fillInClusterStatus(mc *clusterv1beta1.MemberCluster, cp *c
 		}
 	}
 
-	// Add cluster access provider, if and only if a cluster entry point and the CA data exist as part of the
-	// cluster properties.
-	clusterEntrypoint, entryPtExists := mc.Status.Properties[propertyprovider.ClusterEntryPointProperty]
-	caData, caDataExists := mc.Status.Properties[propertyprovider.ClusterCertificateAuthorityProperty]
-	if entryPtExists && caDataExists && len(clusterEntrypoint.Value) > 0 && len(caData.Value) > 0 {
+	clusterEntrypoint := mc.Status.Properties[propertyprovider.ClusterEntryPointProperty].Value
+	caData := mc.Status.Properties[propertyprovider.ClusterCertificateAuthorityProperty].Value
+	if caData != "" && validClusterServerURL(clusterEntrypoint) {
 		cp.Status.AccessProviders = []clusterinventory.AccessProvider{
 			{
 				Name: controller.ClusterManagerName,
-				Cluster: clusterinventory.Cluster{
-					Server:                   clusterEntrypoint.Value,
-					CertificateAuthorityData: []byte(caData.Value),
+				Cluster: clientcmdv1.Cluster{
+					Server:                   clusterEntrypoint,
+					CertificateAuthorityData: []byte(caData),
 				},
 			},
 		}
 	} else {
 		cp.Status.AccessProviders = nil
-		klog.V(2).InfoS("Cluster entry point and/or CA data is missing or empty; reset cluster access provider to cluster profile status",
-			"memberCluster", klog.KObj(mc), "clusterProfile", klog.KObj(cp),
-			"clusterEntryPointExists", entryPtExists, "caDataExists", caDataExists)
+		klog.V(2).InfoS("Omitting cluster access provider because the entry point is invalid or CA data is missing",
+			"memberCluster", klog.KObj(mc), "clusterProfile", klog.KObj(cp))
 	}
+}
+
+// v1alpha2 requires a server URL of at most 2048 characters with a scheme and host.
+func validClusterServerURL(server string) bool {
+	if utf8.RuneCountInString(server) > 2048 {
+		return false
+	}
+	// Kubernetes CEL uses ParseRequestURI for isURL and Parse for url().getHost().
+	if _, err := url.ParseRequestURI(server); err != nil {
+		return false
+	}
+	u, err := url.Parse(server)
+	return err == nil && u.IsAbs() && u.Host != ""
 }
 
 // syncClusterProfileCondition syncs the ClusterProfile object's condition based on the MemberCluster object's condition.

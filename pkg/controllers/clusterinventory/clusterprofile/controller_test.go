@@ -17,13 +17,15 @@ limitations under the License.
 package clusterprofile
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	clusterinventory "sigs.k8s.io/cluster-inventory-api/apis/v1alpha2"
+	clientcmdv1 "k8s.io/client-go/tools/clientcmd/api/v1"
+	clusterinventory "sigs.k8s.io/cluster-inventory-api/apis/v1alpha1"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/pkg/propertyprovider"
@@ -238,7 +240,7 @@ func TestFillInClusterStatus(t *testing.T) {
 					AccessProviders: []clusterinventory.AccessProvider{
 						{
 							Name: controller.ClusterManagerName,
-							Cluster: clusterinventory.Cluster{
+							Cluster: clientcmdv1.Cluster{
 								Server:                   "https://api.stale-cluster.example.com:6443",
 								CertificateAuthorityData: []byte("c3RhbGUtY2EtZGF0YQ=="),
 							},
@@ -274,6 +276,29 @@ func TestFillInClusterStatus(t *testing.T) {
 
 			if diff := cmp.Diff(expected, tt.clusterProfile.Status); diff != "" {
 				t.Fatalf("test case `%s` failed diff (-want +got):\n%s", tt.name, diff)
+			}
+		})
+	}
+}
+
+func TestValidClusterServerURL(t *testing.T) {
+	const prefix = "https://api.example.com/"
+	atLimit := prefix + strings.Repeat("界", 2048-len(prefix))
+	for _, tt := range []struct {
+		name, server string
+		valid        bool
+	}{
+		{"absolute URL", "https://[::1]:6443", true},
+		{"relative path", "/clusters/member", false},
+		{"scheme-relative URL", "//api.example.com", false},
+		{"missing host", "https:///clusters/member", false},
+		{"invalid escape", prefix + "%zz", false},
+		{"2048 characters", atLimit, true},
+		{"2049 characters", atLimit + "a", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := validClusterServerURL(tt.server); got != tt.valid {
+				t.Errorf("validClusterServerURL() = %t, want %t", got, tt.valid)
 			}
 		})
 	}

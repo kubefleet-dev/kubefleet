@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	clientcmdv1 "k8s.io/client-go/tools/clientcmd/api/v1"
 	clusterinventoryv1alpha1 "sigs.k8s.io/cluster-inventory-api/apis/v1alpha1"
 	clusterinventory "sigs.k8s.io/cluster-inventory-api/apis/v1alpha2"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -66,7 +67,7 @@ var _ = Describe("Test ClusterProfile Controller", func() {
 		Expect(k8sClient.Delete(ctx, &clusterProfile)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
 	})
 
-	It("Should reconcile an existing v1alpha1 clusterProfile through v1alpha2", func() {
+	It("Should preserve v1alpha1 credential providers while publishing updates to v1alpha2 clients", func() {
 		By("Creating a ClusterProfile through the previous API version")
 		legacyProfile := &clusterinventoryv1alpha1.ClusterProfile{
 			ObjectMeta: metav1.ObjectMeta{
@@ -79,10 +80,15 @@ var _ = Describe("Test ClusterProfile Controller", func() {
 			},
 		}
 		Expect(k8sClient.Create(ctx, legacyProfile)).Should(Succeed())
+		credentialProviders := []clusterinventoryv1alpha1.CredentialProvider{{
+			Name:    "legacy",
+			Cluster: clientcmdv1.Cluster{Server: "https://legacy.example.com", CertificateAuthorityData: []byte("legacy-ca")},
+		}}
+		legacyProfile.Status.CredentialProviders = credentialProviders
 		legacyProfile.Status.Version.Kubernetes = "v1.31.0"
 		Expect(k8sClient.Status().Update(ctx, legacyProfile)).Should(Succeed())
 
-		By("Reporting member cluster properties for the v1alpha2 controller")
+		By("Reporting member cluster properties")
 		mc.Status.Conditions = []metav1.Condition{
 			{
 				Type:               string(clusterv1beta1.ConditionTypeMemberClusterJoined),
@@ -124,11 +130,75 @@ var _ = Describe("Test ClusterProfile Controller", func() {
 		}, eventuallyTimeout, interval).Should(Succeed())
 
 		By("Reading the updated status through v1alpha1")
+		legacyProfile = &clusterinventoryv1alpha1.ClusterProfile{}
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: clusterProfileNS, Name: testMCName}, legacyProfile)).Should(Succeed())
+		Expect(legacyProfile.Status.CredentialProviders).Should(Equal(credentialProviders))
 		Expect(legacyProfile.Status.Version.Kubernetes).Should(Equal(clusterProfile.Status.Version.Kubernetes))
 		Expect(legacyProfile.Status.AccessProviders).Should(HaveLen(1))
 		Expect(legacyProfile.Status.AccessProviders[0].Cluster.Server).Should(Equal(clusterProfile.Status.AccessProviders[0].Cluster.Server))
 		Expect(legacyProfile.Status.AccessProviders[0].Cluster.CertificateAuthorityData).Should(Equal(clusterProfile.Status.AccessProviders[0].Cluster.CertificateAuthorityData))
+
+		By("Repairing the manager label and display name without losing the legacy provider")
+		delete(legacyProfile.Labels, clusterinventory.LabelClusterManagerKey)
+		legacyProfile.Spec.DisplayName = "other"
+		Expect(k8sClient.Update(ctx, legacyProfile)).Should(Succeed())
+		Eventually(func(g Gomega) {
+			updated := &clusterinventoryv1alpha1.ClusterProfile{}
+			g.Expect(k8sClient.Get(ctx, types.NamespacedName{Namespace: clusterProfileNS, Name: testMCName}, updated)).Should(Succeed())
+			g.Expect(updated.Labels[clusterinventory.LabelClusterManagerKey]).Should(Equal(controller.ClusterManagerName))
+			g.Expect(updated.Spec.DisplayName).Should(Equal(testMCName))
+			g.Expect(updated.Status.CredentialProviders).Should(Equal(credentialProviders))
+		}, eventuallyTimeout, interval).Should(Succeed())
+	})
+
+	It("Should keep reporting cluster health when the API endpoint becomes invalid and republish it on recovery", func() {
+		key := types.NamespacedName{Namespace: clusterProfileNS, Name: testMCName}
+		for _, conditionType := range []clusterv1beta1.MemberClusterConditionType{
+			clusterv1beta1.ConditionTypeMemberClusterJoined,
+			clusterv1beta1.ConditionTypeClusterPropertyCollectionSucceeded,
+		} {
+			meta.SetStatusCondition(&mc.Status.Conditions, metav1.Condition{
+				Type: string(conditionType), Status: metav1.ConditionTrue, Reason: "Succeeded", ObservedGeneration: mc.Generation,
+			})
+		}
+		mc.Status.Properties = map[clusterv1beta1.PropertyName]clusterv1beta1.PropertyValue{
+			propertyprovider.ClusterCertificateAuthorityProperty: {Value: "test-ca", ObservationTime: metav1.Now()},
+		}
+		reportEndpoint := func(endpoint, version string) {
+			GinkgoHelper()
+			mc.Status.Properties[propertyprovider.ClusterEntryPointProperty] = clusterv1beta1.PropertyValue{Value: endpoint, ObservationTime: metav1.Now()}
+			mc.Status.Properties[propertyprovider.K8sVersionProperty] = clusterv1beta1.PropertyValue{Value: version, ObservationTime: metav1.Now()}
+			Expect(k8sClient.Status().Update(ctx, mc)).Should(Succeed())
+		}
+		const originalEndpoint = "https://original.example.com"
+		reportEndpoint(originalEndpoint, "v1.32.0")
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, key, &clusterProfile)).Should(Succeed())
+			g.Expect(clusterProfile.Status.AccessProviders).Should(HaveLen(1))
+			g.Expect(clusterProfile.Status.AccessProviders[0].Cluster.Server).Should(Equal(originalEndpoint))
+		}, eventuallyTimeout, interval).Should(Succeed())
+
+		By("Reporting a relative endpoint and new member agent status")
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: testMCName}, mc)).Should(Succeed())
+		mc.Status.AgentStatus = []clusterv1beta1.AgentStatus{{Type: clusterv1beta1.MemberAgent, LastReceivedHeartbeat: metav1.Now()}}
+		reportEndpoint("/relative", "v1.33.0")
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, key, &clusterProfile)).Should(Succeed())
+			g.Expect(clusterProfile.Status.AccessProviders).Should(BeEmpty())
+			g.Expect(clusterProfile.Status.Version.Kubernetes).Should(Equal("v1.33.0"))
+			health := meta.FindStatusCondition(clusterProfile.Status.Conditions, clusterinventory.ClusterConditionControlPlaneHealthy)
+			g.Expect(health).ShouldNot(BeNil())
+			g.Expect(health.Reason).Should(Equal(clusterHealthUnknownReason))
+		}, eventuallyTimeout, interval).Should(Succeed())
+
+		By("Reporting a new valid endpoint")
+		const recoveredEndpoint = "https://recovered.example.com"
+		reportEndpoint(recoveredEndpoint, "v1.33.0")
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, key, &clusterProfile)).Should(Succeed())
+			g.Expect(clusterProfile.Status.AccessProviders).Should(HaveLen(1))
+			g.Expect(clusterProfile.Status.AccessProviders[0].Cluster.Server).Should(Equal(recoveredEndpoint))
+		}, eventuallyTimeout, interval).Should(Succeed())
 	})
 
 	It("Should create a clusterProfile when a member cluster is created", func() {
