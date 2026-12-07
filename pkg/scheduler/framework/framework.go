@@ -305,10 +305,10 @@ func (f *framework) RunSchedulingCycleFor(ctx context.Context, placementKey queu
 
 	// Parse the bindings, find out
 	//
-	// * bound bindings, i.e., bindings that are associated with a normally operating cluster and
-	//   have been cleared for processing by the rollout controller; and
-	// * scheduled bindings, i.e., bindings that have been associated with a normally operating cluster,
-	//   but have not yet been cleared for processing by the rollout controller; and
+	// * bound bindings, i.e., bindings that are associated with a cluster that is still in the fleet
+	//   and have been cleared for processing by the rollout controller; and
+	// * scheduled bindings, i.e., bindings that have been associated with a cluster that is still in
+	//   the fleet, but have not yet been cleared for processing by the rollout controller; and
 	// * obsolete bindings, i.e., bindings that are scheduled in accordance with an out-of-date
 	//   (i.e., no longer active) scheduling policy snapshot; it may or may have been cleared for
 	//   processing by the rollout controller; and

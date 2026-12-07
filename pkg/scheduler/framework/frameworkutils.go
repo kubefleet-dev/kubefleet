@@ -33,10 +33,10 @@ import (
 )
 
 // classifyBindings categorizes bindings into the following groups:
-//   - bound bindings, i.e., bindings that are associated with a normally operating cluster and
-//     have been cleared for processing by the dispatcher; and
-//   - scheduled bindings, i.e., bindings that have been associated with a normally operating cluster,
-//     but have not yet been cleared for processing by the dispatcher; and
+//   - bound bindings, i.e., bindings that are associated with a cluster that is still in the fleet
+//     and have been cleared for processing by the dispatcher; and
+//   - scheduled bindings, i.e., bindings that have been associated with a cluster that is still in
+//     the fleet, but have not yet been cleared for processing by the dispatcher; and
 //   - dangling bindings, i.e., bindings that are associated with a cluster that has left the fleet
 //     (its member cluster object is gone), yet has not been marked as unscheduled by the scheduler; and
 //   - unscheduled bindings, i.e., bindings that are marked to be removed by the scheduler; and

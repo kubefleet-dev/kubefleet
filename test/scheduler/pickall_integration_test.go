@@ -251,9 +251,10 @@ var _ = Describe("scheduling CRPs with no scheduling policy specified", func() {
 			// Delete the CRP.
 			ensurePlacementAndAllRelatedResourcesDeletion(crpKey)
 
-			// Delete the provisional clusters; the leaving cluster may still be around if a spec has failed.
+			// Delete the provisional clusters. markClusterAsLeft is a no-op for a cluster that is gone or
+			// was never created, so the cleanup does not hide the failure of an earlier step.
 			markClusterAsLeft(leavingMemberClusterName)
-			ensureProvisionalClusterDeletion(newMemberClusterName)
+			markClusterAsLeft(newMemberClusterName)
 		})
 	})
 })
