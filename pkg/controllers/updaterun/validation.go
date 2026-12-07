@@ -20,6 +20,8 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/klog/v2"
@@ -122,12 +124,31 @@ func (r *Reconciler) validateStagesStatus(
 		klog.ErrorS(unexpectedErr, "Failed to find the stagesStatus in the updateRun", "updateRun", updateRunRef)
 		return -1, fmt.Errorf("%w: %s", errStagedUpdatedAborted, unexpectedErr.Error())
 	}
+	// Make sure the clusters that are left out of the updateRun are still the same.
+	if err := validateUnmatchedClusters(updateRun.GetUpdateRunStatus().UnmatchedClusters, updateRunCopy); err != nil {
+		return -1, err
+	}
 	updatingStageIndex, lastFinishedStageIndex, validateErr := validateUpdateStagesStatus(existingStageStatus, updateRunCopy)
 	if validateErr != nil {
 		return -1, validateErr
 	}
 
 	return validateDeleteStageStatus(updatingStageIndex, lastFinishedStageIndex, len(existingStageStatus), toBeDeletedBindings, updateRunCopy)
+}
+
+// validateUnmatchedClusters is a helper function to validate the clusters that match no stage in the updateRun.
+// It compares the existing list, recorded when the updateRun initialized, with the latest list computed in updateRun.
+// A cluster that joins or leaves the list after the initialization aborts the updateRun, just like a change of the
+// clusters in a stage does.
+func validateUnmatchedClusters(existingUnmatchedClusters []string, updateRun placementv1beta1.UpdateRunObj) error {
+	newUnmatchedClusters := updateRun.GetUpdateRunStatus().UnmatchedClusters
+	if slices.Equal(existingUnmatchedClusters, newUnmatchedClusters) {
+		return nil
+	}
+	mismatchErr := controller.NewUserError(fmt.Errorf("the clusters that are not placed in any stage have changed, new: %d, existing: %d", len(newUnmatchedClusters), len(existingUnmatchedClusters)))
+	klog.ErrorS(mismatchErr, "The clusters that are not placed in any stage have changed", "updateRun", klog.KObj(updateRun),
+		"newClusters", strings.Join(newUnmatchedClusters, ", "), "existingClusters", strings.Join(existingUnmatchedClusters, ", "))
+	return fmt.Errorf("%w: %w", errStagedUpdatedAborted, mismatchErr)
 }
 
 // validateUpdateStagesStatus is a helper function to validate the updating stages in the updateRun.

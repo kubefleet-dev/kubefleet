@@ -2596,6 +2596,62 @@ var _ = Describe("Test placement v1beta1 API validation", func() {
 			Expect(hubClient.Delete(ctx, &updateRun)).Should(Succeed())
 		})
 
+		It("Should deny update of ClusterStagedUpdateRun unmatchedClusterPolicy field", func() {
+			updateRun := placementv1beta1.ClusterStagedUpdateRun{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: fmt.Sprintf(validupdateRunNameTemplate, GinkgoParallelProcess()),
+				},
+				Spec: placementv1beta1.UpdateRunSpec{
+					PlacementName:            "test-placement",
+					ResourceSnapshotIndex:    "1",
+					StagedUpdateStrategyName: "test-strategy",
+					UnmatchedClusterPolicy:   placementv1beta1.UnmatchedClusterPolicySkip,
+				},
+			}
+			Expect(hubClient.Create(ctx, &updateRun)).Should(Succeed())
+
+			updateRun.Spec.UnmatchedClusterPolicy = placementv1beta1.UnmatchedClusterPolicyFail
+			err := hubClient.Update(ctx, &updateRun)
+			var statusErr *k8sErrors.StatusError
+			Expect(errors.As(err, &statusErr)).To(BeTrue(), fmt.Sprintf("Update updateRun call produced error %s. Error type wanted is %s.", reflect.TypeOf(err), reflect.TypeFor[*k8sErrors.StatusError]()))
+			Expect(statusErr.ErrStatus.Message).Should(MatchRegexp("unmatchedClusterPolicy is immutable"))
+			Expect(hubClient.Delete(ctx, &updateRun)).Should(Succeed())
+		})
+
+		It("Should deny creation of ClusterStagedUpdateRun with an invalid unmatchedClusterPolicy", func() {
+			updateRun := placementv1beta1.ClusterStagedUpdateRun{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: fmt.Sprintf(validupdateRunNameTemplate, GinkgoParallelProcess()),
+				},
+				Spec: placementv1beta1.UpdateRunSpec{
+					PlacementName:            "test-placement",
+					ResourceSnapshotIndex:    "1",
+					StagedUpdateStrategyName: "test-strategy",
+					UnmatchedClusterPolicy:   placementv1beta1.UnmatchedClusterPolicy("Ignore"),
+				},
+			}
+			err := hubClient.Create(ctx, &updateRun)
+			var statusErr *k8sErrors.StatusError
+			Expect(errors.As(err, &statusErr)).To(BeTrue(), fmt.Sprintf("Create updateRun call produced error %s. Error type wanted is %s.", reflect.TypeOf(err), reflect.TypeFor[*k8sErrors.StatusError]()))
+			Expect(statusErr.ErrStatus.Message).Should(MatchRegexp("supported values: \"Fail\", \"Skip\""))
+		})
+
+		It("Should default the ClusterStagedUpdateRun unmatchedClusterPolicy field to Fail", func() {
+			updateRun := placementv1beta1.ClusterStagedUpdateRun{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: fmt.Sprintf(validupdateRunNameTemplate, GinkgoParallelProcess()),
+				},
+				Spec: placementv1beta1.UpdateRunSpec{
+					PlacementName:            "test-placement",
+					ResourceSnapshotIndex:    "1",
+					StagedUpdateStrategyName: "test-strategy",
+				},
+			}
+			Expect(hubClient.Create(ctx, &updateRun)).Should(Succeed())
+			Expect(updateRun.Spec.UnmatchedClusterPolicy).Should(Equal(placementv1beta1.UnmatchedClusterPolicyFail))
+			Expect(hubClient.Delete(ctx, &updateRun)).Should(Succeed())
+		})
+
 		It("Should allow update of ClusterStagedUpdateRun state field", func() {
 			updateRun := placementv1beta1.ClusterStagedUpdateRun{
 				ObjectMeta: metav1.ObjectMeta{

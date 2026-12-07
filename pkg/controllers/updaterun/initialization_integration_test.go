@@ -663,6 +663,48 @@ var _ = Describe("Updaterun initialization tests", func() {
 				By("Validating the initialization failed")
 				failureType = hubmetrics.UpdateRunFailureTypeUserError
 				validateFailedInitCondition(ctx, updateRun, "some clusters are not placed in any stage, total 5, showing up to 10: cluster-0, cluster-2, cluster-4, cluster-6, cluster-8")
+
+				By("Validating the clusters that match no stage are recorded in the status")
+				wantUnmatchedClusters := generateTenClusterUnmatchedClusters()
+				if diff := cmp.Diff(wantUnmatchedClusters, updateRun.Status.UnmatchedClusters); diff != "" {
+					Fail(fmt.Sprintf("unmatched clusters mismatch: (-want +got):\n%s", diff))
+				}
+			})
+
+			It("Should skip the clusters that are not selected by any stage if the unmatched cluster policy is Skip", func() {
+				By("Creating a clusterStagedUpdateStrategy that does not select all scheduled clusters")
+				updateStrategy.Spec.Stages = updateStrategy.Spec.Stages[:1]
+				Expect(k8sClient.Create(ctx, updateStrategy)).To(Succeed())
+
+				By("Creating a new clusterStagedUpdateRun with the Skip unmatched cluster policy")
+				updateRun.Spec.UnmatchedClusterPolicy = placementv1beta1.UnmatchedClusterPolicySkip
+				Expect(k8sClient.Create(ctx, updateRun)).To(Succeed())
+
+				By("Validating the clusterStagedUpdateRun status")
+				Eventually(func() error {
+					if err := k8sClient.Get(ctx, updateRunNamespacedName, updateRun); err != nil {
+						return err
+					}
+
+					// no resource snapshot created in this test
+					// Only the first stage is left; the policy observed cluster count still covers all the scheduled clusters.
+					want := generateInitializedStatus(crp, updateRun, "", policySnapshot, updateStrategy, 10, generateTenClusterStagesStatus(nil)[:1], generateTenClusterDeletionStageStatus())
+					want.UnmatchedClusters = generateTenClusterUnmatchedClusters()
+					// The stages are computed, and the initialization fails later due to resourceSnapshot not found.
+					failureType = hubmetrics.UpdateRunFailureTypeUserError
+					want.Conditions = []metav1.Condition{
+						generateFalseCondition(updateRun, placementv1beta1.StagedUpdateRunConditionInitialized),
+					}
+
+					if diff := cmp.Diff(*want, updateRun.Status, cmpOptions...); diff != "" {
+						return fmt.Errorf("status mismatch: (-want +got):\n%s", diff)
+					}
+					return nil
+				}, timeout, interval).Should(Succeed(), "failed to validate the clusterStagedUpdateRun status")
+
+				By("Validating the initialization did not fail because of the clusters that match no stage")
+				initCond := meta.FindStatusCondition(updateRun.Status.Conditions, string(placementv1beta1.StagedUpdateRunConditionInitialized))
+				Expect(initCond.Message).ShouldNot(ContainSubstring("not placed in any stage"))
 			})
 
 			It("Should select all scheduled clusters if labelSelector is empty and select no clusters if labelSelector is nil", func() {
@@ -1221,6 +1263,16 @@ func generateTenClusterStagesStatus(clusterResourceOverride *placementv1beta1.Cl
 			Clusters:  stage2Clusters,
 		},
 	}
+}
+
+// generateTenClusterUnmatchedClusters returns the clusters that match no stage, sorted by name, when only the
+// first stage of the test strategy is used: the even-numbered clusters (0,2,4,6,8).
+func generateTenClusterUnmatchedClusters() []string {
+	var clusters []string
+	for i := 0; i < 10; i += 2 {
+		clusters = append(clusters, fmt.Sprintf("cluster-%d", i))
+	}
+	return clusters
 }
 
 // generateTenClusterDeletionStageStatus returns the deletion stage status for 3 unscheduled clusters.

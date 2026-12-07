@@ -321,3 +321,197 @@ func TestRecordOverrideSnapshots(t *testing.T) {
 		})
 	}
 }
+
+func TestComputeRunStageStatus_UnmatchedClusters(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := clusterv1beta1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add the cluster v1beta1 API to the scheme: %v", err)
+	}
+	if err := placementv1beta1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add the placement v1beta1 API to the scheme: %v", err)
+	}
+
+	const (
+		stageName   = "stage-a"
+		labelKey    = "ring"
+		member1     = "member-1"
+		member2     = "member-2"
+		member3     = "member-3"
+		testRunName = "unmatched-clusters-run"
+	)
+	matchedLabels := map[string]string{labelKey: stageName}
+	otherLabels := map[string]string{labelKey: "stage-b"}
+	stageSelector := &metav1.LabelSelector{MatchLabels: matchedLabels}
+	memberCluster := func(name string, labels map[string]string) *clusterv1beta1.MemberCluster {
+		return &clusterv1beta1.MemberCluster{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}
+	}
+	binding := func(cluster string) placementv1beta1.BindingObj {
+		return &placementv1beta1.ClusterResourceBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: "binding-" + cluster},
+			Spec:       placementv1beta1.ResourceBindingSpec{TargetCluster: cluster},
+		}
+	}
+
+	tests := []struct {
+		name     string
+		policy   placementv1beta1.UnmatchedClusterPolicy
+		clusters []*clusterv1beta1.MemberCluster
+		// existingUnmatchedClusters is the list recorded in the status by an earlier computation.
+		existingUnmatchedClusters []string
+		wantErr                   bool
+		wantErrMsg                string
+		wantStageClusters         []string
+		wantUnmatchedClusters     []string
+	}{
+		{
+			name:   "all clusters match a stage with the fail policy",
+			policy: placementv1beta1.UnmatchedClusterPolicyFail,
+			clusters: []*clusterv1beta1.MemberCluster{
+				memberCluster(member1, matchedLabels),
+				memberCluster(member2, matchedLabels),
+			},
+			wantStageClusters: []string{member1, member2},
+		},
+		{
+			name:   "all clusters match a stage with the skip policy, a stale unmatched list is cleared",
+			policy: placementv1beta1.UnmatchedClusterPolicySkip,
+			clusters: []*clusterv1beta1.MemberCluster{
+				memberCluster(member1, matchedLabels),
+				memberCluster(member2, matchedLabels),
+			},
+			existingUnmatchedClusters: []string{member2},
+			wantStageClusters:         []string{member1, member2},
+		},
+		{
+			name: "some clusters match no stage and the policy is not set",
+			clusters: []*clusterv1beta1.MemberCluster{
+				memberCluster(member3, nil),
+				memberCluster(member1, matchedLabels),
+				memberCluster(member2, otherLabels),
+			},
+			wantErr:               true,
+			wantErrMsg:            "some clusters are not placed in any stage, total 2, showing up to 10: member-2, member-3",
+			wantUnmatchedClusters: []string{member2, member3},
+		},
+		{
+			name:   "some clusters match no stage with the fail policy",
+			policy: placementv1beta1.UnmatchedClusterPolicyFail,
+			clusters: []*clusterv1beta1.MemberCluster{
+				memberCluster(member1, matchedLabels),
+				memberCluster(member2, nil),
+			},
+			wantErr:               true,
+			wantErrMsg:            "some clusters are not placed in any stage, total 1, showing up to 10: member-2",
+			wantUnmatchedClusters: []string{member2},
+		},
+		{
+			name:   "some clusters match no stage with an unknown policy, treated as fail",
+			policy: placementv1beta1.UnmatchedClusterPolicy("Unknown"),
+			clusters: []*clusterv1beta1.MemberCluster{
+				memberCluster(member1, matchedLabels),
+				memberCluster(member2, nil),
+			},
+			wantErr:               true,
+			wantErrMsg:            "some clusters are not placed in any stage, total 1, showing up to 10: member-2",
+			wantUnmatchedClusters: []string{member2},
+		},
+		{
+			name:   "some clusters match no stage with the skip policy",
+			policy: placementv1beta1.UnmatchedClusterPolicySkip,
+			clusters: []*clusterv1beta1.MemberCluster{
+				memberCluster(member3, nil),
+				memberCluster(member1, matchedLabels),
+				memberCluster(member2, otherLabels),
+			},
+			wantStageClusters:     []string{member1},
+			wantUnmatchedClusters: []string{member2, member3},
+		},
+		{
+			name:   "no cluster matches a stage with the skip policy",
+			policy: placementv1beta1.UnmatchedClusterPolicySkip,
+			clusters: []*clusterv1beta1.MemberCluster{
+				memberCluster(member1, nil),
+				memberCluster(member2, nil),
+			},
+			wantStageClusters:     []string{},
+			wantUnmatchedClusters: []string{member1, member2},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			objs := make([]client.Object, 0, len(tt.clusters))
+			bindings := make([]placementv1beta1.BindingObj, 0, len(tt.clusters))
+			for _, cluster := range tt.clusters {
+				objs = append(objs, cluster)
+				bindings = append(bindings, binding(cluster.Name))
+			}
+			r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()}
+			updateRun := &placementv1beta1.ClusterStagedUpdateRun{
+				ObjectMeta: metav1.ObjectMeta{Name: testRunName},
+				Spec: placementv1beta1.UpdateRunSpec{
+					StagedUpdateStrategyName: "test-strategy",
+					UnmatchedClusterPolicy:   tt.policy,
+				},
+				Status: placementv1beta1.UpdateRunStatus{
+					UpdateStrategySnapshot: &placementv1beta1.UpdateStrategySpec{
+						Stages: []placementv1beta1.StageConfig{{Name: stageName, LabelSelector: stageSelector}},
+					},
+					UnmatchedClusters: tt.existingUnmatchedClusters,
+				},
+			}
+
+			err := r.computeRunStageStatus(context.Background(), bindings, updateRun)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("computeRunStageStatus() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if diff := cmp.Diff(tt.wantUnmatchedClusters, updateRun.Status.UnmatchedClusters); diff != "" {
+				t.Errorf("computeRunStageStatus() unmatched clusters mismatch (-want, +got):\n%s", diff)
+			}
+			if tt.wantErr {
+				if !errors.Is(err, errValidationFailed) {
+					t.Errorf("computeRunStageStatus() error = %v, want an error that wraps %v", err, errValidationFailed)
+				}
+				if !strings.Contains(err.Error(), tt.wantErrMsg) {
+					t.Errorf("computeRunStageStatus() error = %v, want an error that contains %q", err, tt.wantErrMsg)
+				}
+				return
+			}
+			if len(updateRun.Status.StagesStatus) != 1 {
+				t.Fatalf("computeRunStageStatus() computed %d stages, want 1", len(updateRun.Status.StagesStatus))
+			}
+			gotStageClusters := make([]string, 0, len(updateRun.Status.StagesStatus[0].Clusters))
+			for _, cluster := range updateRun.Status.StagesStatus[0].Clusters {
+				gotStageClusters = append(gotStageClusters, cluster.ClusterName)
+			}
+			if diff := cmp.Diff(tt.wantStageClusters, gotStageClusters); diff != "" {
+				t.Errorf("computeRunStageStatus() stage clusters mismatch (-want, +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestInitializationSucceededMessage(t *testing.T) {
+	tests := []struct {
+		name   string
+		status *placementv1beta1.UpdateRunStatus
+		want   string
+	}{
+		{
+			name:   "no unmatched clusters",
+			status: &placementv1beta1.UpdateRunStatus{},
+			want:   "The UpdateRun initialized successfully",
+		},
+		{
+			name:   "some unmatched clusters",
+			status: &placementv1beta1.UpdateRunStatus{UnmatchedClusters: []string{"member-a", "member-b"}},
+			want:   "The UpdateRun initialized successfully; skipped 2 cluster(s) that match no stage (see the unmatchedClusters field in the status)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := initializationSucceededMessage(tt.status); got != tt.want {
+				t.Errorf("initializationSucceededMessage() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

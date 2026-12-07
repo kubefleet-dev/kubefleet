@@ -17,6 +17,7 @@ limitations under the License.
 package updaterun
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
@@ -513,4 +514,61 @@ func wrapErr(unexpected bool, err error) error {
 		err = controller.NewUnexpectedBehaviorError(err)
 	}
 	return fmt.Errorf("%w: %s", errStagedUpdatedAborted, err.Error())
+}
+
+func TestValidateUnmatchedClusters(t *testing.T) {
+	const member1, member2, member3 = "member-1", "member-2", "member-3"
+	tests := []struct {
+		name     string
+		existing []string
+		latest   []string
+		wantErr  bool
+	}{
+		{
+			name: "no unmatched clusters before and now",
+		},
+		{
+			name:     "the unmatched clusters are the same",
+			existing: []string{member1, member2},
+			latest:   []string{member1, member2},
+		},
+		{
+			name:    "a cluster no longer matches any stage",
+			latest:  []string{member1},
+			wantErr: true,
+		},
+		{
+			name:     "an unmatched cluster now matches a stage or is no longer selected",
+			existing: []string{member1, member2},
+			latest:   []string{member1},
+			wantErr:  true,
+		},
+		{
+			name:     "the unmatched clusters are different with the same count",
+			existing: []string{member1, member2},
+			latest:   []string{member1, member3},
+			wantErr:  true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			updateRun := &placementv1beta1.ClusterStagedUpdateRun{
+				ObjectMeta: metav1.ObjectMeta{Name: "unmatched-clusters-run"},
+				Status:     placementv1beta1.UpdateRunStatus{UnmatchedClusters: tt.latest},
+			}
+			err := validateUnmatchedClusters(tt.existing, updateRun)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validateUnmatchedClusters() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil {
+				return
+			}
+			if !errors.Is(err, errStagedUpdatedAborted) {
+				t.Errorf("validateUnmatchedClusters() error = %v, want an error that wraps %v", err, errStagedUpdatedAborted)
+			}
+			if !errors.Is(err, controller.ErrUserError) {
+				t.Errorf("validateUnmatchedClusters() error = %v, want an error that wraps %v", err, controller.ErrUserError)
+			}
+		})
+	}
 }

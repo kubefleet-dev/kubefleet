@@ -3025,6 +3025,11 @@ func (in *UpdateRunStatus) DeepCopyInto(out *UpdateRunStatus) {
 		*out = new(UpdateStrategySpec)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.UnmatchedClusters != nil {
+		in, out := &in.UnmatchedClusters, &out.UnmatchedClusters
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.StagesStatus != nil {
 		in, out := &in.StagesStatus, &out.StagesStatus
 		*out = make([]StageUpdatingStatus, len(*in))
