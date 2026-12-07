@@ -465,6 +465,15 @@ func beforeSuiteForProcess1() {
 var _ = SynchronizedBeforeSuite(beforeSuiteForProcess1, beforeSuiteForAllProcesses)
 
 var _ = SynchronizedAfterSuite(func() {}, func() {
+	// Ginkgo runs this node even when SynchronizedBeforeSuite has failed. The hub client is
+	// nil only if the setup failed before it could build one (e.g., an unusable kubeconfig);
+	// in that case the setup created nothing on the hub cluster, and the cleanup steps below
+	// would panic and bury the setup failure, which Ginkgo has already reported.
+	if hubClient == nil {
+		By("Skipping the cleanup as the suite setup failed before the hub cluster client was initialized")
+		return
+	}
+
 	deleteResourcesForFleetGuardRail()
 	deleteTestResourceCRD()
 	setAllMemberClustersToLeave()
