@@ -3044,7 +3044,7 @@ func TestDetermineBindingsToUpdate(t *testing.T) {
 			wantToBeUpdated:          []string{"remove-1", "remove-2"},
 			wantStaleUnselected:      []string{},
 		},
-		"a zero target lifts the unavailable budget for updates and still adds nothing": {
+		"a zero target lifts the unavailable budget for removals only and still adds nothing": {
 			maxUnavailable:           0,
 			maxSurge:                 0,
 			removeCandidates:         []string{"remove-1"},
@@ -3054,8 +3054,8 @@ func TestDetermineBindingsToUpdate(t *testing.T) {
 			readyBindings:            0,
 			canBeReadyBindings:       3,
 			canBeUnavailableBindings: 0,
-			wantToBeUpdated:          []string{"remove-1", "update-1", "update-2"},
-			wantStaleUnselected:      []string{"bounding-1"},
+			wantToBeUpdated:          []string{"remove-1"},
+			wantStaleUnselected:      []string{"update-1", "update-2", "bounding-1"},
 		},
 		"bindings that are not ready still hold the unavailable budget when the target is above zero": {
 			maxUnavailable:           1,

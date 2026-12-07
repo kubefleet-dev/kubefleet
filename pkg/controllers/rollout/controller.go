@@ -518,7 +518,8 @@ func determineBindingsToUpdate(
 		// The placement targets no cluster at all, so there is no availability left to protect and the
 		// unavailable budget does not apply. The budget is derived from the number of ready bindings; without
 		// this, bindings that never become ready would keep it at zero or below and would never be removed.
-		maxNumberToRemove = len(removeCandidates) + len(updateCandidates)
+		// Only the removals are lifted: updating a binding that the scheduler is about to unselect has no value.
+		maxNumberToRemove = max(maxNumberToRemove, len(removeCandidates))
 	}
 	// we can still update the bindings that are failed to apply already regardless of the maxNumberToRemove
 	toBeUpdatedBindingList = append(toBeUpdatedBindingList, applyFailedUpdateCandidates...)
