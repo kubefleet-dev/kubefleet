@@ -84,6 +84,32 @@ func ListBindingsFromKey(ctx context.Context, c client.Reader, placementKey type
 	return bindingObjs, nil
 }
 
+// ListBindingsOnClusterFromCache returns the bindings that target the given member cluster:
+// ClusterResourceBindings if clusterScoped is true, or ResourceBindings from all namespaces otherwise.
+//
+// It is meant for event handlers that fan out a member cluster event to the bindings on that cluster.
+// The client must be a cached one. To keep such a fan out cheap, the bindings are not deep copied out
+// of the cache: the returned objects are READ-ONLY and must never be modified.
+func ListBindingsOnClusterFromCache(ctx context.Context, c client.Reader, clusterName string, clusterScoped bool) ([]placementv1beta1.BindingObj, error) {
+	var bindingList placementv1beta1.BindingObjList
+	if clusterScoped {
+		bindingList = &placementv1beta1.ClusterResourceBindingList{}
+	} else {
+		bindingList = &placementv1beta1.ResourceBindingList{}
+	}
+	if err := c.List(ctx, bindingList, client.UnsafeDisableDeepCopy); err != nil {
+		return nil, NewAPIServerError(true, err)
+	}
+
+	var bindingsOnCluster []placementv1beta1.BindingObj
+	for _, binding := range bindingList.GetBindingObjs() {
+		if binding.GetBindingSpec().TargetCluster == clusterName {
+			bindingsOnCluster = append(bindingsOnCluster, binding)
+		}
+	}
+	return bindingsOnCluster, nil
+}
+
 // ConvertCRBObjsToBindingObjs converts a slice of ClusterResourceBinding items to BindingObj array.
 // This helper is needed when working with List.Items which are value types, not pointers.
 func ConvertCRBObjsToBindingObjs(bindings []placementv1beta1.ClusterResourceBinding) []placementv1beta1.BindingObj {

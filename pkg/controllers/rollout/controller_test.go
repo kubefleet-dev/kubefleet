@@ -33,6 +33,7 @@ import (
 	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllertest"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -541,10 +542,273 @@ func TestHandleResourceOverride(t *testing.T) {
 	}
 }
 
+func TestHandleMemberClusterUpdated(t *testing.T) {
+	const (
+		labelKey   = "tier"
+		labelValue = "backend"
+		rpNS       = "test-namespace"
+		otherRPNS  = "other-namespace"
+	)
+	memberCluster := func(labels map[string]string) *clusterv1beta1.MemberCluster {
+		return &clusterv1beta1.MemberCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: cluster1, Labels: labels},
+		}
+	}
+	unlabeledCluster := memberCluster(map[string]string{"region": "east"})
+	labeledCluster := memberCluster(map[string]string{"region": "east", labelKey: labelValue})
+
+	// policyFor returns an override policy with one rule per given cluster selector.
+	policyFor := func(selectors ...*placementv1beta1.ClusterSelector) *placementv1beta1.OverridePolicy {
+		policy := &placementv1beta1.OverridePolicy{}
+		for _, selector := range selectors {
+			policy.OverrideRules = append(policy.OverrideRules, placementv1beta1.OverrideRule{ClusterSelector: selector})
+		}
+		return policy
+	}
+	selectorFor := func(matchLabels map[string]string) *placementv1beta1.ClusterSelector {
+		return &placementv1beta1.ClusterSelector{
+			ClusterSelectorTerms: []placementv1beta1.ClusterSelectorTerm{
+				{LabelSelector: &metav1.LabelSelector{MatchLabels: matchLabels}},
+			},
+		}
+	}
+	tierSelector := selectorFor(map[string]string{labelKey: labelValue})
+	regionSelector := selectorFor(map[string]string{"region": "east"})
+	allClustersSelector := &placementv1beta1.ClusterSelector{}
+	invalidSelector := &placementv1beta1.ClusterSelector{
+		ClusterSelectorTerms: []placementv1beta1.ClusterSelectorTerm{
+			{LabelSelector: &metav1.LabelSelector{
+				MatchExpressions: []metav1.LabelSelectorRequirement{{Key: labelKey, Operator: "invalid-operator"}},
+			}},
+		},
+	}
+
+	croSnapshot := func(name string, isLatest bool, placement *placementv1beta1.PlacementRef, policy *placementv1beta1.OverridePolicy) *placementv1beta1.ClusterResourceOverrideSnapshot {
+		return &placementv1beta1.ClusterResourceOverrideSnapshot{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   name,
+				Labels: map[string]string{placementv1beta1.IsLatestSnapshotLabel: fmt.Sprintf("%t", isLatest)},
+			},
+			Spec: placementv1beta1.ClusterResourceOverrideSnapshotSpec{
+				OverrideSpec: placementv1beta1.ClusterResourceOverrideSpec{Placement: placement, Policy: policy},
+			},
+		}
+	}
+	roSnapshot := func(namespace, name string, placement *placementv1beta1.PlacementRef, policy *placementv1beta1.OverridePolicy) *placementv1beta1.ResourceOverrideSnapshot {
+		return &placementv1beta1.ResourceOverrideSnapshot{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace,
+				Name:      name,
+				Labels:    map[string]string{placementv1beta1.IsLatestSnapshotLabel: "true"},
+			},
+			Spec: placementv1beta1.ResourceOverrideSnapshotSpec{
+				OverrideSpec: placementv1beta1.ResourceOverrideSpec{Placement: placement, Policy: policy},
+			},
+		}
+	}
+	crb := func(name, placement, cluster string) *placementv1beta1.ClusterResourceBinding {
+		return &placementv1beta1.ClusterResourceBinding{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   name,
+				Labels: map[string]string{placementv1beta1.PlacementTrackingLabel: placement},
+			},
+			Spec: placementv1beta1.ResourceBindingSpec{TargetCluster: cluster},
+		}
+	}
+	rb := func(namespace, name, placement, cluster string) *placementv1beta1.ResourceBinding {
+		return &placementv1beta1.ResourceBinding{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace,
+				Name:      name,
+				Labels:    map[string]string{placementv1beta1.PlacementTrackingLabel: placement},
+			},
+			Spec: placementv1beta1.ResourceBindingSpec{TargetCluster: cluster},
+		}
+	}
+	// The bindings of three CRPs and of four RPs. crp-1 has two bindings on cluster1, and
+	// crp-3 and rp-3 only have a binding on cluster2.
+	bindings := []client.Object{
+		crb("crb-1", "crp-1", cluster1),
+		crb("crb-1-dup", "crp-1", cluster1),
+		crb("crb-1-other", "crp-1", cluster2),
+		crb("crb-2", "crp-2", cluster1),
+		crb("crb-3", "crp-3", cluster2),
+		rb(rpNS, "rb-1", "rp-1", cluster1),
+		rb(rpNS, "rb-2", "rp-2", cluster1),
+		rb(rpNS, "rb-3", "rp-3", cluster2),
+		rb(otherRPNS, "rb-1", "rp-1", cluster1),
+	}
+	crpRef := func(name string) *placementv1beta1.PlacementRef {
+		return &placementv1beta1.PlacementRef{Name: name, Scope: placementv1beta1.ClusterScoped}
+	}
+	rpRef := func(name string) *placementv1beta1.PlacementRef {
+		return &placementv1beta1.PlacementRef{Name: name, Scope: placementv1beta1.NamespaceScoped}
+	}
+	request := func(namespace, name string) reconcile.Request {
+		return reconcile.Request{NamespacedName: types.NamespacedName{Namespace: namespace, Name: name}}
+	}
+
+	tests := map[string]struct {
+		oldObj, newObj  client.Object
+		overrides       []client.Object
+		wantCRPRequests []reconcile.Request // enqueueCRP is true
+		wantRPRequests  []reconcile.Request // enqueueCRP is false
+	}{
+		"label added, a clusterResourceOverrideSnapshot starts to match": {
+			oldObj:          unlabeledCluster,
+			newObj:          labeledCluster,
+			overrides:       []client.Object{croSnapshot("cro-1", true, crpRef("crp-1"), policyFor(tierSelector))},
+			wantCRPRequests: []reconcile.Request{request("", "crp-1")},
+		},
+		"label removed, a clusterResourceOverrideSnapshot stops matching": {
+			oldObj:          labeledCluster,
+			newObj:          unlabeledCluster,
+			overrides:       []client.Object{croSnapshot("cro-1", true, crpRef("crp-1"), policyFor(tierSelector))},
+			wantCRPRequests: []reconcile.Request{request("", "crp-1")},
+		},
+		"label added, a resourceOverrideSnapshot of a clusterResourcePlacement starts to match": {
+			oldObj: unlabeledCluster,
+			newObj: labeledCluster,
+			// The namespace of the override must not be taken as the namespace of the placement.
+			overrides:       []client.Object{roSnapshot(rpNS, "ro-1", crpRef("crp-2"), policyFor(tierSelector))},
+			wantCRPRequests: []reconcile.Request{request("", "crp-2")},
+		},
+		"label added, a resourceOverrideSnapshot without a placement scope starts to match": {
+			oldObj:          unlabeledCluster,
+			newObj:          labeledCluster,
+			overrides:       []client.Object{roSnapshot(rpNS, "ro-1", &placementv1beta1.PlacementRef{Name: "crp-2"}, policyFor(tierSelector))},
+			wantCRPRequests: []reconcile.Request{request("", "crp-2")},
+		},
+		"label removed, a resourceOverrideSnapshot of a resourcePlacement stops matching": {
+			oldObj: labeledCluster,
+			newObj: unlabeledCluster,
+			// rp-1 in the other namespace is a different placement.
+			overrides:      []client.Object{roSnapshot(rpNS, "ro-1", rpRef("rp-1"), policyFor(tierSelector))},
+			wantRPRequests: []reconcile.Request{request(rpNS, "rp-1")},
+		},
+		"label added, overrides of several placements start to match": {
+			oldObj: unlabeledCluster,
+			newObj: labeledCluster,
+			overrides: []client.Object{
+				croSnapshot("cro-1", true, crpRef("crp-1"), policyFor(tierSelector)),
+				croSnapshot("cro-2", true, crpRef("crp-2"), policyFor(tierSelector)),
+				roSnapshot(rpNS, "ro-1", rpRef("rp-1"), policyFor(tierSelector)),
+				roSnapshot(otherRPNS, "ro-1", rpRef("rp-1"), policyFor(tierSelector)),
+			},
+			wantCRPRequests: []reconcile.Request{request("", "crp-1"), request("", "crp-2")},
+			wantRPRequests:  []reconcile.Request{request(rpNS, "rp-1"), request(otherRPNS, "rp-1")},
+		},
+		"label added, a clusterResourceOverrideSnapshot without a placement starts to match": {
+			oldObj:          unlabeledCluster,
+			newObj:          labeledCluster,
+			overrides:       []client.Object{croSnapshot("cro-1", true, nil, policyFor(tierSelector))},
+			wantCRPRequests: []reconcile.Request{request("", "crp-1"), request("", "crp-2")},
+			wantRPRequests:  []reconcile.Request{request(rpNS, "rp-1"), request(rpNS, "rp-2"), request(otherRPNS, "rp-1")},
+		},
+		"label added, a resourceOverrideSnapshot without a placement starts to match": {
+			oldObj:          unlabeledCluster,
+			newObj:          labeledCluster,
+			overrides:       []client.Object{roSnapshot(rpNS, "ro-1", nil, policyFor(tierSelector))},
+			wantCRPRequests: []reconcile.Request{request("", "crp-1"), request("", "crp-2")},
+			wantRPRequests:  []reconcile.Request{request(rpNS, "rp-1"), request(rpNS, "rp-2"), request(otherRPNS, "rp-1")},
+		},
+		"label added, the placement has no binding on the cluster": {
+			oldObj: unlabeledCluster,
+			newObj: labeledCluster,
+			overrides: []client.Object{
+				croSnapshot("cro-1", true, crpRef("crp-3"), policyFor(tierSelector)),
+				roSnapshot(rpNS, "ro-1", rpRef("rp-3"), policyFor(tierSelector)),
+			},
+		},
+		"label added, there is no override": {
+			oldObj: unlabeledCluster,
+			newObj: labeledCluster,
+		},
+		"label added, the overrides select the cluster by other labels": {
+			oldObj: unlabeledCluster,
+			newObj: labeledCluster,
+			overrides: []client.Object{
+				croSnapshot("cro-1", true, crpRef("crp-1"), policyFor(regionSelector)),
+				croSnapshot("cro-2", true, crpRef("crp-2"), policyFor(allClustersSelector)),
+				croSnapshot("cro-3", true, crpRef("crp-2"), policyFor(nil)),
+				croSnapshot("cro-4", true, crpRef("crp-2"), nil),
+				roSnapshot(rpNS, "ro-1", rpRef("rp-1"), policyFor(selectorFor(map[string]string{labelKey: "frontend"}))),
+			},
+		},
+		"label added, another rule of the override already matches the cluster": {
+			oldObj:    unlabeledCluster,
+			newObj:    labeledCluster,
+			overrides: []client.Object{croSnapshot("cro-1", true, crpRef("crp-1"), policyFor(regionSelector, tierSelector))},
+		},
+		"label added, the matching clusterResourceOverrideSnapshot is not the latest": {
+			oldObj:    unlabeledCluster,
+			newObj:    labeledCluster,
+			overrides: []client.Object{croSnapshot("cro-1", false, crpRef("crp-1"), policyFor(tierSelector))},
+		},
+		"label added, an override has an invalid cluster selector": {
+			oldObj:          unlabeledCluster,
+			newObj:          labeledCluster,
+			overrides:       []client.Object{croSnapshot("cro-1", true, crpRef("crp-1"), policyFor(invalidSelector))},
+			wantCRPRequests: []reconcile.Request{request("", "crp-1")},
+		},
+		"the old object is not a member cluster": {
+			oldObj:    &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: cluster1}},
+			newObj:    labeledCluster,
+			overrides: []client.Object{croSnapshot("cro-1", true, nil, policyFor(tierSelector))},
+		},
+		"the new object is not a member cluster": {
+			oldObj:    unlabeledCluster,
+			newObj:    &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: cluster1}},
+			overrides: []client.Object{croSnapshot("cro-1", true, nil, policyFor(tierSelector))},
+		},
+	}
+	for name, tt := range tests {
+		for _, enqueueCRP := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s (enqueueCRP=%t)", name, enqueueCRP), func(t *testing.T) {
+				fakeClient := fake.NewClientBuilder().
+					WithScheme(serviceScheme(t)).
+					WithObjects(bindings...).
+					WithObjects(tt.overrides...).
+					Build()
+				r := &Reconciler{Client: fakeClient}
+				queue := &controllertest.Queue{TypedInterface: workqueue.NewTypedRateLimitingQueue[reconcile.Request](workqueue.DefaultTypedItemBasedRateLimiter[reconcile.Request]())}
+
+				r.handleMemberClusterUpdated(context.Background(), tt.oldObj, tt.newObj, queue, enqueueCRP)
+
+				wantRequests := tt.wantRPRequests
+				if enqueueCRP {
+					wantRequests = tt.wantCRPRequests
+				}
+				validateEnqueueBehavior(t, queue, wantRequests)
+			})
+		}
+	}
+}
+
+func TestHandleMemberClusterUpdated_ClientError(t *testing.T) {
+	oldCluster := &clusterv1beta1.MemberCluster{ObjectMeta: metav1.ObjectMeta{Name: cluster1}}
+	newCluster := &clusterv1beta1.MemberCluster{ObjectMeta: metav1.ObjectMeta{Name: cluster1, Labels: map[string]string{"tier": "backend"}}}
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(serviceScheme(t)).
+		WithInterceptorFuncs(interceptor.Funcs{
+			List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+				return errors.New("simulated list error")
+			},
+		}).
+		Build()
+	r := &Reconciler{Client: fakeClient}
+	queue := &controllertest.Queue{TypedInterface: workqueue.NewTypedRateLimitingQueue[reconcile.Request](workqueue.DefaultTypedItemBasedRateLimiter[reconcile.Request]())}
+
+	// The handler cannot return the error; it must log it and enqueue nothing.
+	r.handleMemberClusterUpdated(context.Background(), oldCluster, newCluster, queue, true)
+	validateEnqueueBehavior(t, queue, nil)
+}
+
 // validateEnqueueBehavior is a helper function to validate queue enqueue behavior in tests
 func validateEnqueueBehavior(t *testing.T, queue *controllertest.Queue, wantEnqueueKey []reconcile.Request) {
 	var queuedKeys []reconcile.Request
-	for i := 0; i < queue.Len(); i++ {
+	// Drain the queue; its length shrinks with every Get.
+	for queue.Len() > 0 {
 		item, _ := queue.Get()
 		queuedKeys = append(queuedKeys, item)
 	}
