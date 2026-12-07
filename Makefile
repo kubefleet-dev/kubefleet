@@ -73,7 +73,9 @@ GOLANGCI_LINT_BIN := golangci-lint
 GOLANGCI_LINT := $(abspath $(TOOLS_BIN_DIR)/$(GOLANGCI_LINT_BIN)-$(GOLANGCI_LINT_VER))
 
 # ENVTEST_K8S_VERSION refers to the version of k8s binary assets to be downloaded by envtest binary.
-ENVTEST_K8S_VERSION = 1.33.0
+# Keep this on the same Kubernetes minor version as KIND_IMAGE so the integration and E2E suites
+# exercise the same API server behavior. envtest publishes assets for 1.34.1.
+ENVTEST_K8S_VERSION = 1.34.1
 # ENVTEST_VER is the version of the ENVTEST binary
 ENVTEST_VER = release-0.22
 ENVTEST_BIN := setup-envtest
