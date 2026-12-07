@@ -512,9 +512,14 @@ func determineBindingsToUpdate(
 	readyBindings, canBeReadyBindings, canBeUnavailableBindings []placementv1beta1.BindingObj,
 ) ([]toBeUpdatedBinding, []toBeUpdatedBinding) {
 	toBeUpdatedBindingList := make([]toBeUpdatedBinding, 0)
-	// TODO: Fix the bug that we don't shrink to zero when there are bindings that are not ready yet.
 	// calculate the max number of bindings that can be unavailable according to user specified maxUnavailable
 	maxNumberToRemove := calculateMaxToRemove(placementObj, targetNumber, readyBindings, canBeUnavailableBindings)
+	if targetNumber == 0 {
+		// The placement targets no cluster at all, so there is no availability left to protect and the
+		// unavailable budget does not apply. The budget is derived from the number of ready bindings; without
+		// this, bindings that never become ready would keep it at zero or below and would never be removed.
+		maxNumberToRemove = len(removeCandidates) + len(updateCandidates)
+	}
 	// we can still update the bindings that are failed to apply already regardless of the maxNumberToRemove
 	toBeUpdatedBindingList = append(toBeUpdatedBindingList, applyFailedUpdateCandidates...)
 

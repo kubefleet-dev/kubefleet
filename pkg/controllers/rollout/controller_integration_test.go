@@ -630,6 +630,61 @@ var _ = Describe("Test the rollout Controller", func() {
 		}, timeout, interval).Should(BeTrue(), "rollout controller should roll all the bindings to use the latest resource snapshot")
 	})
 
+	It("Should delete all the unselected bindings when the placement shrinks to zero and no binding is ready", func() {
+		// create CRP
+		var targetCluster int32 = 3
+		rolloutCRP = clusterResourcePlacementForTest(testCRPName,
+			createPlacementPolicyForTest(placementv1beta1.PickNPlacementType, targetCluster),
+			createPlacementRolloutStrategyForTest(placementv1beta1.RollingUpdateRolloutStrategyType, generateDefaultRollingUpdateConfig(), nil))
+		Expect(k8sClient.Create(ctx, rolloutCRP)).Should(Succeed())
+		// create master resource snapshot that is latest
+		masterSnapshot := generateClusterResourceSnapshot(rolloutCRP.Name, 0, true)
+		Expect(k8sClient.Create(ctx, masterSnapshot)).Should(Succeed())
+		By(fmt.Sprintf("master resource snapshot %s created", masterSnapshot.Name))
+		// create scheduled bindings for master snapshot on target clusters
+		for i := 0; i < int(targetCluster); i++ {
+			binding := generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, masterSnapshot.Name, "cluster-"+strconv.Itoa(i))
+			Expect(k8sClient.Create(ctx, binding)).Should(Succeed())
+			By(fmt.Sprintf("resource binding %s created", binding.Name))
+			bindings = append(bindings, binding)
+		}
+		// Check that all bindings are bound.
+		verifyBindingsRolledOut(controller.ConvertCRBArrayToBindingObjs(bindings), masterSnapshot, timeout)
+
+		// None of the bindings is marked as available, so none of them is ready.
+
+		// simulate another scheduling decision that unselects every cluster
+		var newTarget int32
+		Eventually(func() error {
+			if err := k8sClient.Get(ctx, types.NamespacedName{Name: rolloutCRP.Name}, rolloutCRP); err != nil {
+				return err
+			}
+			rolloutCRP.Spec.Policy.NumberOfClusters = &newTarget
+			return k8sClient.Update(ctx, rolloutCRP)
+		}, timeout, interval).Should(Succeed(), "failed to shrink the CRP to zero clusters")
+		for _, binding := range bindings {
+			Eventually(func() error {
+				if err := k8sClient.Get(ctx, types.NamespacedName{Name: binding.GetName()}, binding); err != nil {
+					return err
+				}
+				binding.Spec.State = placementv1beta1.BindingStateUnscheduled
+				return k8sClient.Update(ctx, binding)
+			}, timeout, interval).Should(Succeed(), "failed to mark the binding as not scheduled")
+			By(fmt.Sprintf("resource binding `%s` is marked as not scheduled", binding.Name))
+		}
+
+		// check that all the bindings are deleted even though none of them has become ready
+		Eventually(func() bool {
+			for _, binding := range bindings {
+				err := k8sClient.Get(ctx, types.NamespacedName{Name: binding.GetName()}, binding)
+				if !apierrors.IsNotFound(err) {
+					return false
+				}
+			}
+			return true
+		}, timeout, interval).Should(BeTrue(), "rollout controller should delete all the unselected bindings")
+	})
+
 	It("Should wait for deleting binding delete before we rollout", func() {
 		// create CRP
 		var targetCluster int32 = 5

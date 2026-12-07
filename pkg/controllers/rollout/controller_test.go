@@ -2060,6 +2060,73 @@ func TestPickBindingsToRoll(t *testing.T) {
 			wantNeedRoll: true,
 			wantWaitTime: 0,
 		},
+		"test shrinking to zero with unscheduled bindings that are not ready, PickAll - rollout allowed": {
+			allBindingsFunc: func() []*placementv1beta1.ClusterResourceBinding {
+				return []*placementv1beta1.ClusterResourceBinding{
+					generateClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1),              // never applied
+					generateFailedToApplyClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster2), // failed to apply
+					generateCanBeReadyClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster3),    // applied but not available yet
+				}
+			},
+			latestResourceSnapshotName: "snapshot-1",
+			crp: clusterResourcePlacementForTest("test",
+				createPlacementPolicyForTest(placementv1beta1.PickAllPlacementType, 0),
+				createPlacementRolloutStrategyForTest(placementv1beta1.RollingUpdateRolloutStrategyType, generateDefaultRollingUpdateConfig(), nil)),
+			wantTobeUpdatedBindings:     []int{0, 1, 2}, // the target is zero, so all the unscheduled bindings are removed even though none of them is ready.
+			wantStaleUnselectedBindings: []int{},
+			wantDesiredBindingsSpec: []placementv1beta1.ResourceBindingSpec{
+				{},
+				{},
+				{},
+			},
+			wantNeedRoll: true,
+			wantWaitTime: defaultUnavailablePeriod * time.Second,
+		},
+		"test shrinking to zero with a deleting binding and unscheduled bindings that are not ready, PickFixed - rollout allowed": {
+			allBindingsFunc: func() []*placementv1beta1.ClusterResourceBinding {
+				return []*placementv1beta1.ClusterResourceBinding{
+					setDeletionTimeStampForBinding(generateReadyClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1)),
+					generateCanBeReadyClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster2),
+					generateFailedToApplyClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster3),
+				}
+			},
+			latestResourceSnapshotName: "snapshot-1",
+			crp: clusterResourcePlacementForTest("test",
+				&placementv1beta1.PlacementPolicy{
+					PlacementType: placementv1beta1.PickFixedPlacementType,
+					ClusterNames:  []string{},
+				},
+				createPlacementRolloutStrategyForTest(placementv1beta1.RollingUpdateRolloutStrategyType, generateDefaultRollingUpdateConfig(), nil)),
+			wantTobeUpdatedBindings:     []int{1, 2}, // the deleting binding is already on its way out; the other two are removed.
+			wantStaleUnselectedBindings: []int{},
+			wantDesiredBindingsSpec: []placementv1beta1.ResourceBindingSpec{
+				{},
+				{},
+				{},
+			},
+			wantNeedRoll: true,
+			wantWaitTime: defaultUnavailablePeriod * time.Second,
+		},
+		"test unscheduled bindings that are not ready with a target above zero, PickN - rollout blocked": {
+			allBindingsFunc: func() []*placementv1beta1.ClusterResourceBinding {
+				return []*placementv1beta1.ClusterResourceBinding{
+					generateCanBeReadyClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster1),
+					generateCanBeReadyClusterResourceBinding(placementv1beta1.BindingStateUnscheduled, "snapshot-1", cluster2),
+				}
+			},
+			latestResourceSnapshotName: "snapshot-1",
+			crp: clusterResourcePlacementForTest("test",
+				createPlacementPolicyForTest(placementv1beta1.PickNPlacementType, 5),
+				createPlacementRolloutStrategyForTest(placementv1beta1.RollingUpdateRolloutStrategyType, generateDefaultRollingUpdateConfig(), nil)), // maxUnavailable is set to 1.
+			wantTobeUpdatedBindings:     []int{}, // the unavailable budget still applies when the target is above zero.
+			wantStaleUnselectedBindings: []int{},
+			wantDesiredBindingsSpec: []placementv1beta1.ResourceBindingSpec{
+				{},
+				{},
+			},
+			wantNeedRoll: true,
+			wantWaitTime: defaultUnavailablePeriod * time.Second,
+		},
 		"test overrides and the cluster is not found": {
 			allBindingsFunc: func() []*placementv1beta1.ClusterResourceBinding {
 				return []*placementv1beta1.ClusterResourceBinding{
@@ -2954,6 +3021,52 @@ func TestDetermineBindingsToUpdate(t *testing.T) {
 			canBeUnavailableBindings:    0,
 			wantToBeUpdated:             []string{"apply-failed-1", "remove-1", "update-1", "bounding-1", "bounding-2"},
 			wantStaleUnselected:         []string{"update-2", "bounding-3"},
+		},
+		"a zero target removes all the bindings when none is ready": {
+			maxUnavailable:           1,
+			maxSurge:                 1,
+			removeCandidates:         []string{"remove-1", "remove-2", "remove-3"},
+			targetNumber:             0,
+			readyBindings:            0,
+			canBeReadyBindings:       3,
+			canBeUnavailableBindings: 0,
+			wantToBeUpdated:          []string{"remove-1", "remove-2", "remove-3"},
+			wantStaleUnselected:      []string{},
+		},
+		"a zero target removes all the bindings when deleting bindings outnumber the ready ones": {
+			maxUnavailable:           0,
+			maxSurge:                 0,
+			removeCandidates:         []string{"remove-1", "remove-2"},
+			targetNumber:             0,
+			readyBindings:            1,
+			canBeReadyBindings:       4,
+			canBeUnavailableBindings: 2,
+			wantToBeUpdated:          []string{"remove-1", "remove-2"},
+			wantStaleUnselected:      []string{},
+		},
+		"a zero target lifts the unavailable budget for updates and still adds nothing": {
+			maxUnavailable:           0,
+			maxSurge:                 0,
+			removeCandidates:         []string{"remove-1"},
+			updateCandidates:         []string{"update-1", "update-2"},
+			boundingCandidates:       []string{"bounding-1"},
+			targetNumber:             0,
+			readyBindings:            0,
+			canBeReadyBindings:       3,
+			canBeUnavailableBindings: 0,
+			wantToBeUpdated:          []string{"remove-1", "update-1", "update-2"},
+			wantStaleUnselected:      []string{"bounding-1"},
+		},
+		"bindings that are not ready still hold the unavailable budget when the target is above zero": {
+			maxUnavailable:           1,
+			maxSurge:                 0,
+			removeCandidates:         []string{"remove-1", "remove-2"},
+			targetNumber:             2,
+			readyBindings:            0,
+			canBeReadyBindings:       2,
+			canBeUnavailableBindings: 0,
+			wantToBeUpdated:          []string{},
+			wantStaleUnselected:      []string{},
 		},
 	}
 	for name, tt := range tests {
