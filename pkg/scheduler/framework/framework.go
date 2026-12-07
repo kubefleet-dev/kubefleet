@@ -314,9 +314,9 @@ func (f *framework) RunSchedulingCycleFor(ctx context.Context, placementKey queu
 	//   processing by the rollout controller; and
 	// * unscheduled bindings, i.e., bindings that are marked as unscheduled in the previous round
 	//   of scheduling activity; it can either produced by the same or different policy snapshot; and
-	// * dangling bindings, i.e., bindings that are associated with a cluster that is no longer
-	//   in a normally operating state (the cluster has left the fleet, or is in the state of leaving),
-	//   yet has not been marked as unscheduled by the scheduler; and
+	// * dangling bindings, i.e., bindings that are associated with a cluster that has left the fleet
+	//   (its member cluster object is gone), yet has not been marked as unscheduled by the scheduler;
+	//   bindings on a cluster that is still leaving are not dangling; and
 	// * deleting bindings, i.e., bindings that have a deletionTimeStamp on them.
 	// Any deleted binding is also ignored.
 	// Note that bindings marked as unscheduled are ignored by the scheduler, as they

@@ -218,7 +218,11 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 			}
 
 			clusterKObj := klog.KObj(newCluster)
-			// The cluster is being deleted.
+			// The cluster is being deleted, i.e., it is leaving the fleet.
+			//
+			// The scheduler keeps the bindings on a leaving cluster as they are (see classifyBindings
+			// in the scheduler framework), so there is nothing for it to do until the cluster has
+			// left; the delete event will then have it process all placements (case 2c)).
 			if !newCluster.GetDeletionTimestamp().IsZero() {
 				klog.V(2).InfoS("A member cluster is leaving the fleet, ignore until it is left", "memberCluster", clusterKObj)
 				return false

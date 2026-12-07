@@ -213,8 +213,8 @@ func TestClassifyBindings(t *testing.T) {
 
 	clusterName1 := fmt.Sprintf(clusterNameTemplate, 1)
 	clusterName2 := fmt.Sprintf(clusterNameTemplate, 2)
-	clusterName3 := fmt.Sprintf(clusterNameTemplate, 3)
-	clusterName4 := fmt.Sprintf(clusterNameTemplate, 4)
+	leavingClusterName := fmt.Sprintf(clusterNameTemplate, 3)
+	leftClusterName := fmt.Sprintf(clusterNameTemplate, 4)
 	clusters := []clusterv1beta1.MemberCluster{
 		{
 			ObjectMeta: metav1.ObjectMeta{
@@ -227,121 +227,137 @@ func TestClassifyBindings(t *testing.T) {
 			},
 		},
 		{
+			// A cluster that is leaving the fleet: its object is being deleted, but is not gone yet.
 			ObjectMeta: metav1.ObjectMeta{
-				Name:              clusterName3,
+				Name:              leavingClusterName,
 				DeletionTimestamp: &deleteTime,
 			},
 		},
+		// The cluster that has left the fleet is absent on purpose.
 	}
 
-	deletingBinding := placementv1beta1.ClusterResourceBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:              "binding-2",
-			DeletionTimestamp: &deleteTime,
+	newBinding := func(idx int, state placementv1beta1.BindingState, targetCluster, policySnapshotName string) *placementv1beta1.ClusterResourceBinding {
+		return &placementv1beta1.ClusterResourceBinding{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: fmt.Sprintf(bindingNameTemplate, idx),
+			},
+			Spec: placementv1beta1.ResourceBindingSpec{
+				State:                        state,
+				TargetCluster:                targetCluster,
+				SchedulingPolicySnapshotName: policySnapshotName,
+			},
+		}
+	}
+	newDeletingBinding := func(idx int, state placementv1beta1.BindingState, targetCluster string) *placementv1beta1.ClusterResourceBinding {
+		binding := newBinding(idx, state, targetCluster, policyName)
+		binding.DeletionTimestamp = &deleteTime
+		return binding
+	}
+
+	// Bindings of a mixed set of states and target clusters.
+	deletingBinding := newDeletingBinding(1, placementv1beta1.BindingStateUnscheduled, "")
+	unscheduledBinding := newBinding(2, placementv1beta1.BindingStateUnscheduled, "", "")
+	boundOnLeftClusterBinding := newBinding(3, placementv1beta1.BindingStateBound, leftClusterName, altPolicyName)
+	scheduledOnLeftClusterBinding := newBinding(4, placementv1beta1.BindingStateScheduled, leftClusterName, policyName)
+	obsoleteBinding := newBinding(5, placementv1beta1.BindingStateBound, clusterName1, altPolicyName)
+	boundBinding := newBinding(6, placementv1beta1.BindingStateBound, clusterName1, policyName)
+	scheduledBinding := newBinding(7, placementv1beta1.BindingStateScheduled, clusterName2, policyName)
+
+	// Bindings that target the leaving cluster.
+	boundOnLeavingClusterBinding := newBinding(8, placementv1beta1.BindingStateBound, leavingClusterName, policyName)
+	scheduledOnLeavingClusterBinding := newBinding(9, placementv1beta1.BindingStateScheduled, leavingClusterName, policyName)
+	obsoleteOnLeavingClusterBinding := newBinding(10, placementv1beta1.BindingStateBound, leavingClusterName, altPolicyName)
+	unscheduledOnLeavingClusterBinding := newBinding(11, placementv1beta1.BindingStateUnscheduled, leavingClusterName, policyName)
+	deletingOnLeavingClusterBinding := newDeletingBinding(12, placementv1beta1.BindingStateBound, leavingClusterName)
+
+	// Bindings that target the cluster that has left, and are not of the scheduled or bound state.
+	unscheduledOnLeftClusterBinding := newBinding(13, placementv1beta1.BindingStateUnscheduled, leftClusterName, policyName)
+	deletingOnLeftClusterBinding := newDeletingBinding(14, placementv1beta1.BindingStateBound, leftClusterName)
+
+	testCases := []struct {
+		name            string
+		bindings        []*placementv1beta1.ClusterResourceBinding
+		wantBound       []*placementv1beta1.ClusterResourceBinding
+		wantScheduled   []*placementv1beta1.ClusterResourceBinding
+		wantObsolete    []*placementv1beta1.ClusterResourceBinding
+		wantUnscheduled []*placementv1beta1.ClusterResourceBinding
+		wantDangling    []*placementv1beta1.ClusterResourceBinding
+		wantDeleting    []*placementv1beta1.ClusterResourceBinding
+	}{
+		{
+			name: "mixed bindings",
+			bindings: []*placementv1beta1.ClusterResourceBinding{
+				deletingBinding,
+				unscheduledBinding,
+				boundOnLeftClusterBinding,
+				scheduledOnLeftClusterBinding,
+				obsoleteBinding,
+				boundBinding,
+				scheduledBinding,
+			},
+			wantBound:       []*placementv1beta1.ClusterResourceBinding{boundBinding},
+			wantScheduled:   []*placementv1beta1.ClusterResourceBinding{scheduledBinding},
+			wantObsolete:    []*placementv1beta1.ClusterResourceBinding{obsoleteBinding},
+			wantUnscheduled: []*placementv1beta1.ClusterResourceBinding{unscheduledBinding},
+			wantDangling:    []*placementv1beta1.ClusterResourceBinding{boundOnLeftClusterBinding, scheduledOnLeftClusterBinding},
+			wantDeleting:    []*placementv1beta1.ClusterResourceBinding{deletingBinding},
 		},
-		Spec: placementv1beta1.ResourceBindingSpec{
-			State: placementv1beta1.BindingStateUnscheduled,
+		{
+			// The bindings must stay as they are until the cluster has left; none of them is dangling.
+			name: "bindings on a leaving cluster",
+			bindings: []*placementv1beta1.ClusterResourceBinding{
+				boundOnLeavingClusterBinding,
+				scheduledOnLeavingClusterBinding,
+				obsoleteOnLeavingClusterBinding,
+				unscheduledOnLeavingClusterBinding,
+				deletingOnLeavingClusterBinding,
+			},
+			wantBound:       []*placementv1beta1.ClusterResourceBinding{boundOnLeavingClusterBinding},
+			wantScheduled:   []*placementv1beta1.ClusterResourceBinding{scheduledOnLeavingClusterBinding},
+			wantObsolete:    []*placementv1beta1.ClusterResourceBinding{obsoleteOnLeavingClusterBinding},
+			wantUnscheduled: []*placementv1beta1.ClusterResourceBinding{unscheduledOnLeavingClusterBinding},
+			wantDeleting:    []*placementv1beta1.ClusterResourceBinding{deletingOnLeavingClusterBinding},
+		},
+		{
+			// Only the bindings that are still of the scheduled or bound state are dangling.
+			name: "bindings on a cluster that has left",
+			bindings: []*placementv1beta1.ClusterResourceBinding{
+				boundOnLeftClusterBinding,
+				scheduledOnLeftClusterBinding,
+				unscheduledOnLeftClusterBinding,
+				deletingOnLeftClusterBinding,
+			},
+			wantUnscheduled: []*placementv1beta1.ClusterResourceBinding{unscheduledOnLeftClusterBinding},
+			wantDangling:    []*placementv1beta1.ClusterResourceBinding{boundOnLeftClusterBinding, scheduledOnLeftClusterBinding},
+			wantDeleting:    []*placementv1beta1.ClusterResourceBinding{deletingOnLeftClusterBinding},
+		},
+		{
+			name: "no bindings",
 		},
 	}
 
-	unscheduledBinding := placementv1beta1.ClusterResourceBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "binding-3",
-		},
-		Spec: placementv1beta1.ResourceBindingSpec{
-			State: placementv1beta1.BindingStateUnscheduled,
-		},
-	}
-	associatedWithLeavingClusterBinding := placementv1beta1.ClusterResourceBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "binding-4",
-		},
-		Spec: placementv1beta1.ResourceBindingSpec{
-			State:                        placementv1beta1.BindingStateBound,
-			TargetCluster:                clusterName3,
-			SchedulingPolicySnapshotName: altPolicyName,
-		},
-	}
-	assocaitedWithDisappearedClusterBinding := placementv1beta1.ClusterResourceBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "binding-5",
-		},
-		Spec: placementv1beta1.ResourceBindingSpec{
-			State:                        placementv1beta1.BindingStateScheduled,
-			TargetCluster:                clusterName4,
-			SchedulingPolicySnapshotName: policyName,
-		},
-	}
-	obsoleteBinding := placementv1beta1.ClusterResourceBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "binding-6",
-		},
-		Spec: placementv1beta1.ResourceBindingSpec{
-			State:                        placementv1beta1.BindingStateBound,
-			TargetCluster:                clusterName1,
-			SchedulingPolicySnapshotName: altPolicyName,
-		},
-	}
-	boundBinding := placementv1beta1.ClusterResourceBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "binding-7",
-		},
-		Spec: placementv1beta1.ResourceBindingSpec{
-			State:                        placementv1beta1.BindingStateBound,
-			TargetCluster:                clusterName1,
-			SchedulingPolicySnapshotName: policyName,
-		},
-	}
-	scheduledBinding := placementv1beta1.ClusterResourceBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "binding-8",
-		},
-		Spec: placementv1beta1.ResourceBindingSpec{
-			State:                        placementv1beta1.BindingStateScheduled,
-			TargetCluster:                clusterName2,
-			SchedulingPolicySnapshotName: policyName,
-		},
-	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			bound, scheduled, obsolete, unscheduled, dangling, deleting := classifyBindings(policy, controller.ConvertCRBArrayToBindingObjs(tc.bindings), clusters)
 
-	bindings := []placementv1beta1.ClusterResourceBinding{
-		deletingBinding,
-		unscheduledBinding,
-		associatedWithLeavingClusterBinding,
-		assocaitedWithDisappearedClusterBinding,
-		obsoleteBinding,
-		boundBinding,
-		scheduledBinding,
-	}
-	wantBound := controller.ConvertCRBArrayToBindingObjs([]*placementv1beta1.ClusterResourceBinding{&boundBinding})
-	wantScheduled := controller.ConvertCRBArrayToBindingObjs([]*placementv1beta1.ClusterResourceBinding{&scheduledBinding})
-	wantObsolete := controller.ConvertCRBArrayToBindingObjs([]*placementv1beta1.ClusterResourceBinding{&obsoleteBinding})
-	wantUnscheduled := controller.ConvertCRBArrayToBindingObjs([]*placementv1beta1.ClusterResourceBinding{&unscheduledBinding})
-	wantDangling := controller.ConvertCRBArrayToBindingObjs([]*placementv1beta1.ClusterResourceBinding{&associatedWithLeavingClusterBinding, &assocaitedWithDisappearedClusterBinding})
-	wantDeleting := controller.ConvertCRBArrayToBindingObjs([]*placementv1beta1.ClusterResourceBinding{&deletingBinding})
-
-	bound, scheduled, obsolete, unscheduled, dangling, deleting := classifyBindings(policy, controller.ConvertCRBObjsToBindingObjs(bindings), clusters)
-	if diff := cmp.Diff(bound, wantBound); diff != "" {
-		t.Errorf("classifyBindings() bound diff (-got, +want): %s", diff)
-	}
-
-	if diff := cmp.Diff(scheduled, wantScheduled); diff != "" {
-		t.Errorf("classifyBindings() scheduled diff (-got, +want) = %s", diff)
-	}
-
-	if diff := cmp.Diff(obsolete, wantObsolete); diff != "" {
-		t.Errorf("classifyBindings() obsolete diff (-got, +want) = %s", diff)
-	}
-
-	if diff := cmp.Diff(unscheduled, wantUnscheduled); diff != "" {
-		t.Errorf("classifyBindings() unscheduled diff (-got, +want) = %s", diff)
-	}
-
-	if diff := cmp.Diff(dangling, wantDangling); diff != "" {
-		t.Errorf("classifyBindings() dangling diff (-got, +want) = %s", diff)
-	}
-
-	if diff := cmp.Diff(deleting, wantDeleting); diff != "" {
-		t.Errorf("classifyBIndings() deleting diff (-got, +want) = %s", diff)
+			groups := []struct {
+				name string
+				got  []placementv1beta1.BindingObj
+				want []*placementv1beta1.ClusterResourceBinding
+			}{
+				{name: "bound", got: bound, want: tc.wantBound},
+				{name: "scheduled", got: scheduled, want: tc.wantScheduled},
+				{name: "obsolete", got: obsolete, want: tc.wantObsolete},
+				{name: "unscheduled", got: unscheduled, want: tc.wantUnscheduled},
+				{name: "dangling", got: dangling, want: tc.wantDangling},
+				{name: "deleting", got: deleting, want: tc.wantDeleting},
+			}
+			for _, group := range groups {
+				if diff := cmp.Diff(group.got, controller.ConvertCRBArrayToBindingObjs(group.want), cmpopts.EquateEmpty()); diff != "" {
+					t.Errorf("classifyBindings() %s diff (-got, +want) = %s", group.name, diff)
+				}
+			}
+		})
 	}
 }
 
