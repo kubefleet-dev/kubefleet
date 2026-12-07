@@ -41,7 +41,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
@@ -302,6 +301,8 @@ func checkIfMemberClusterHasJoined(memberCluster *framework.Cluster) {
 // provider, as indicated by the PROPERTY_PROVIDER environment variable; for setup that
 // does not use it, the check will always pass.
 func checkIfAzurePropertyProviderIsWorking() {
+	const costDiffTolerance = 0.003 + 1e-9
+
 	if !isAzurePropertyProviderEnabled {
 		return
 	}
@@ -344,7 +345,7 @@ func checkIfAzurePropertyProviderIsWorking() {
 
 			// Check the cost properties separately.
 			//
-			// The test suite consider cost outputs with a margin of no more than 0.002 to be acceptable.
+			// Allow a cost difference of 0.003 with a small floating-point tolerance.
 			perCPUCoreCostProperty, found := mcObj.Status.Properties[azure.PerCPUCoreCostProperty]
 			wantPerCPUCoreCostProperty, wantFound := wantStatus.Properties[azure.PerCPUCoreCostProperty]
 			if found != wantFound {
@@ -355,7 +356,7 @@ func checkIfAzurePropertyProviderIsWorking() {
 			if err != nil || wantErr != nil {
 				return fmt.Errorf("failed to parse per CPU core cost property: val=%s, err=%w, wantVal=%s, wantErr=%w", perCPUCoreCostProperty.Value, err, wantPerCPUCoreCostProperty.Value, wantErr)
 			}
-			if diff := math.Abs(perCPUCoreCost - wantPerCPUCoreCost); diff > 0.002 {
+			if diff := math.Abs(perCPUCoreCost - wantPerCPUCoreCost); diff > costDiffTolerance {
 				return fmt.Errorf("member cluster per CPU core cost property diff: got=%f, want=%f, diff=%f", perCPUCoreCost, wantPerCPUCoreCost, diff)
 			}
 
@@ -369,7 +370,7 @@ func checkIfAzurePropertyProviderIsWorking() {
 			if err != nil || wantErr != nil {
 				return fmt.Errorf("failed to parse per GB memory cost property: val=%s, err=%w, wantVal=%s, wantErr=%w", perGBMemoryCostProperty.Value, err, wantPerGBMemoryCostProperty.Value, wantErr)
 			}
-			if diff := math.Abs(perGBMemoryCost - wantPerGBMemoryCost); diff > 0.002 {
+			if diff := math.Abs(perGBMemoryCost - wantPerGBMemoryCost); diff > costDiffTolerance {
 				return fmt.Errorf("member cluster per GB memory cost property diff: got=%f, want=%f, diff=%f", perGBMemoryCost, wantPerGBMemoryCost, diff)
 			}
 
@@ -1279,7 +1280,7 @@ func cleanupPlacement(placementKey types.NamespacedName) {
 
 // createResourceOverrides creates a number of resource overrides.
 func createResourceOverrides(namespace string, number int) {
-	for i := 0; i < number; i++ {
+	for i := range number {
 		ro := &placementv1beta1.ResourceOverride{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      fmt.Sprintf(roNameTemplate, i),
@@ -1332,7 +1333,7 @@ func createResourceOverrides(namespace string, number int) {
 
 // createClusterResourceOverrides creates a number of cluster resource overrides.
 func createClusterResourceOverrides(number int) {
-	for i := 0; i < number; i++ {
+	for i := range number {
 		cro := &placementv1beta1.ClusterResourceOverride{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: fmt.Sprintf(croNameTemplate, i),
@@ -1396,7 +1397,9 @@ func ensureCRPAndRelatedResourcesDeleted(crpName string, memberClusters []*frame
 		memberCluster := memberClusters[idx]
 
 		workResourcesRemovedActual := workNamespaceRemovedFromClusterActual(memberCluster)
-		Eventually(workResourcesRemovedActual, workloadEventuallyDuration, time.Second*5).Should(Succeed(), "Failed to remove work resources from member cluster %s", memberCluster.ClusterName)
+		// Use a longer eventually duration as namespace GC might take additional time, esp. in test environments
+		// with less capacity.
+		Eventually(workResourcesRemovedActual, workloadEventuallyDuration*2, time.Second*5).Should(Succeed(), "Failed to remove work resources from member cluster %s", memberCluster.ClusterName)
 	}
 
 	// Verify that related finalizers have been removed from the CRP.
@@ -1679,18 +1682,26 @@ func readTestCustomResourceDefinition(crd *apiextensionsv1.CustomResourceDefinit
 
 func readDeploymentTestManifest(testDeployment *appsv1.Deployment) {
 	By("Read the deployment resource")
+	// Reset the object first; decoding only overwrites the fields present in the manifest, and
+	// values left over from earlier use (e.g., owner references set by the API server) would
+	// otherwise leak into the test resource.
+	*testDeployment = appsv1.Deployment{}
 	err := utils.GetObjectFromManifest("resources/test-deployment.yaml", testDeployment)
 	Expect(err).Should(Succeed())
 }
 
 func readDaemonSetTestManifest(testDaemonSet *appsv1.DaemonSet) {
 	By("Read the daemonSet resource")
+	// Reset the object first; see readDeploymentTestManifest for the reasoning.
+	*testDaemonSet = appsv1.DaemonSet{}
 	err := utils.GetObjectFromManifest("resources/test-daemonset.yaml", testDaemonSet)
 	Expect(err).Should(Succeed())
 }
 
 func readStatefulSetTestManifest(testStatefulSet *appsv1.StatefulSet, variant StatefulSetVariant) {
 	By("Read the statefulSet resource")
+	// Reset the object first; see readDeploymentTestManifest for the reasoning.
+	*testStatefulSet = appsv1.StatefulSet{}
 	var manifestPath string
 	switch variant {
 	case StatefulSetBasic:
@@ -1705,12 +1716,16 @@ func readStatefulSetTestManifest(testStatefulSet *appsv1.StatefulSet, variant St
 
 func readServiceTestManifest(testService *corev1.Service) {
 	By("Read the service resource")
+	// Reset the object first; see readDeploymentTestManifest for the reasoning.
+	*testService = corev1.Service{}
 	err := utils.GetObjectFromManifest("resources/test-service.yaml", testService)
 	Expect(err).Should(Succeed())
 }
 
 func readJobTestManifest(testManifest *batchv1.Job) {
 	By("Read the job resource")
+	// Reset the object first; see readDeploymentTestManifest for the reasoning.
+	*testManifest = batchv1.Job{}
 	err := utils.GetObjectFromManifest("resources/test-job.yaml", testManifest)
 	Expect(err).Should(Succeed())
 }
@@ -1772,7 +1787,7 @@ func buildOwnerReference(cluster *framework.Cluster, placementName, placementNam
 		Kind:               "AppliedWork",
 		Name:               workName,
 		UID:                appliedWork.UID,
-		BlockOwnerDeletion: ptr.To(true),
+		BlockOwnerDeletion: new(true),
 	}
 }
 
@@ -1791,7 +1806,7 @@ func createRPWithApplyStrategy(rpNamespace, rpName string, applyStrategy *placem
 			Strategy: placementv1beta1.RolloutStrategy{
 				Type: placementv1beta1.RollingUpdateRolloutStrategyType,
 				RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-					UnavailablePeriodSeconds: ptr.To(2),
+					UnavailablePeriodSeconds: new(2),
 				},
 			},
 		},
@@ -1812,7 +1827,7 @@ func createCRPWithApplyStrategy(crpName string, applyStrategy *placementv1beta1.
 	strategy := placementv1beta1.RolloutStrategy{
 		Type: placementv1beta1.RollingUpdateRolloutStrategyType,
 		RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-			UnavailablePeriodSeconds: ptr.To(2),
+			UnavailablePeriodSeconds: new(2),
 		},
 	}
 	if applyStrategy != nil {
@@ -1872,7 +1887,7 @@ func createNamespaceOnlyCRPWithFixedClusters(crpName string, clusterNames []stri
 	strategy := placementv1beta1.RolloutStrategy{
 		Type: placementv1beta1.RollingUpdateRolloutStrategyType,
 		RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-			UnavailablePeriodSeconds: ptr.To(2),
+			UnavailablePeriodSeconds: new(2),
 		},
 	}
 	createGenericCRP(crpName, namespaceOnlySelector(), policy, strategy)

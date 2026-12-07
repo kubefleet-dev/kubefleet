@@ -128,7 +128,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtim
 		// Note that work generator will skip processing bindings with stale
 		// RolloutStarted conditions.
 		klog.V(2).InfoS("Apply strategy has been updated; requeue the request", "placement", placementObjRef)
-		return reconcile.Result{Requeue: true}, nil
+		return reconcile.Result{RequeueAfter: time.Second}, nil
 	default:
 		klog.V(2).InfoS("Apply strategy is up to date on all bindings; continue with the rollout process", "placement", placementObjRef)
 	}
@@ -223,7 +223,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtim
 	// We need to requeue the request regardless if the binding updates succeed or not
 	// to avoid the case that the rollout process stalling because the time based binding readiness does not trigger any event.
 	// Wait the time we need to wait for the first applied but not ready binding to be ready
-	return runtime.Result{Requeue: true, RequeueAfter: waitTime}, r.updateBindings(ctx, toBeUpdatedBindings)
+	if waitTime <= 0 {
+		waitTime = time.Second
+	}
+	return runtime.Result{RequeueAfter: waitTime}, r.updateBindings(ctx, toBeUpdatedBindings)
 }
 
 func (r *Reconciler) checkAndUpdateStaleBindingsStatus(ctx context.Context, bindings []placementv1beta1.BindingObj) error {
@@ -232,7 +235,7 @@ func (r *Reconciler) checkAndUpdateStaleBindingsStatus(ctx context.Context, bind
 	}
 	// issue all the update requests in parallel
 	errs, cctx := errgroup.WithContext(ctx)
-	for i := 0; i < len(bindings); i++ {
+	for i := range bindings {
 		binding := bindings[i]
 		bindingSpec := binding.GetBindingSpec()
 		if bindingSpec.State != placementv1beta1.BindingStateScheduled && bindingSpec.State != placementv1beta1.BindingStateBound {
@@ -536,11 +539,9 @@ func determineBindingsToUpdate(
 
 	// boundingCandidatesUnselectedIndex stores the last index of the boundingCandidates which are not selected to be updated.
 	// The rolloutStarted condition of these elements from this index should be updated.
-	boundingCandidatesUnselectedIndex := 0
-	// TODO re-slice the array
-	for ; boundingCandidatesUnselectedIndex < maxNumberToAdd && boundingCandidatesUnselectedIndex < len(boundingCandidates); boundingCandidatesUnselectedIndex++ {
-		toBeUpdatedBindingList = append(toBeUpdatedBindingList, boundingCandidates[boundingCandidatesUnselectedIndex])
-	}
+	// The budget is negative when more bindings can be ready than the target number plus maxSurge, in which case no binding is added.
+	boundingCandidatesUnselectedIndex := max(0, min(maxNumberToAdd, len(boundingCandidates)))
+	toBeUpdatedBindingList = append(toBeUpdatedBindingList, boundingCandidates[:boundingCandidatesUnselectedIndex]...)
 	// Those are the bindings that are not up to date but not selected to be updated in this round because of the rollout constraints.
 	staleUnselectedBinding := make([]toBeUpdatedBinding, 0)
 	if updateCandidateUnselectedIndex < len(updateCandidates) {
@@ -646,7 +647,7 @@ func (r *Reconciler) updateBindings(ctx context.Context, bindings []toBeUpdatedB
 	// issue all the update requests in parallel
 	errs, cctx := errgroup.WithContext(ctx)
 	// handle the bindings depends on its state
-	for i := 0; i < len(bindings); i++ {
+	for i := range bindings {
 		binding := bindings[i]
 		bindObj := klog.KObj(binding.currentBinding)
 		switch binding.currentBinding.GetBindingSpec().State {
@@ -1038,7 +1039,7 @@ func (r *Reconciler) updateStaleBindingsStatus(ctx context.Context, staleBinding
 	}
 	// issue all the update requests in parallel
 	errs, cctx := errgroup.WithContext(ctx)
-	for i := 0; i < len(staleBindings); i++ {
+	for i := range staleBindings {
 		binding := staleBindings[i]
 		currentBindingSpec := binding.currentBinding.GetBindingSpec()
 		if currentBindingSpec.State != placementv1beta1.BindingStateScheduled && currentBindingSpec.State != placementv1beta1.BindingStateBound {
@@ -1060,7 +1061,7 @@ func (r *Reconciler) refreshUpToDateBindingStatus(ctx context.Context, upToDateB
 	}
 	// Issue all the requests in parallel.
 	errs, cctx := errgroup.WithContext(ctx)
-	for i := 0; i < len(upToDateBindings); i++ {
+	for i := range upToDateBindings {
 		binding := upToDateBindings[i]
 		errs.Go(func() error {
 			return r.updateBindingStatus(cctx, binding.currentBinding, true)

@@ -29,7 +29,6 @@ import (
 	apiResource "k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
@@ -192,7 +191,7 @@ var _ = Describe("validating CRP when cluster-scoped resources become selected a
 				},
 				Strategy: placementv1beta1.RolloutStrategy{
 					RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-						UnavailablePeriodSeconds: ptr.To(5),
+						UnavailablePeriodSeconds: new(5),
 					},
 				},
 			},
@@ -278,7 +277,7 @@ var _ = Describe("validating CRP when cluster-scoped resources become unselected
 				},
 				Strategy: placementv1beta1.RolloutStrategy{
 					RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-						UnavailablePeriodSeconds: ptr.To(5),
+						UnavailablePeriodSeconds: new(5),
 					},
 				},
 			},
@@ -352,7 +351,7 @@ var _ = Describe("validating CRP when cluster-scoped and namespace-scoped resour
 				ResourceSelectors: workResourceSelector(),
 				Strategy: placementv1beta1.RolloutStrategy{
 					RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-						UnavailablePeriodSeconds: ptr.To(5),
+						UnavailablePeriodSeconds: new(5),
 					},
 				},
 			},
@@ -445,7 +444,7 @@ var _ = Describe("validating CRP when adding resources in a matching namespace",
 				ResourceSelectors: workResourceSelector(),
 				Strategy: placementv1beta1.RolloutStrategy{
 					RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-						UnavailablePeriodSeconds: ptr.To(5),
+						UnavailablePeriodSeconds: new(5),
 					},
 				},
 			},
@@ -532,7 +531,7 @@ var _ = Describe("validating CRP when deleting resources in a matching namespace
 				ResourceSelectors: workResourceSelector(),
 				Strategy: placementv1beta1.RolloutStrategy{
 					RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-						UnavailablePeriodSeconds: ptr.To(5),
+						UnavailablePeriodSeconds: new(5),
 					},
 				},
 			},
@@ -599,85 +598,6 @@ var _ = Describe("validating CRP when deleting resources in a matching namespace
 	})
 
 	It("should remove the selected resources on member clusters", checkIfRemovedWorkResourcesFromAllMemberClusters)
-
-	It("should remove controller finalizers from CRP", func() {
-		finalizerRemovedActual := allFinalizersExceptForCustomDeletionBlockerRemovedFromPlacementActual(types.NamespacedName{Name: crpName})
-		Eventually(finalizerRemovedActual, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to remove controller finalizers from CRP %s", crpName)
-	})
-})
-
-// TODO should be blocked by the validation webhook
-var _ = Describe("validating CRP when selecting a reserved resource", Ordered, func() {
-	crpName := fmt.Sprintf(crpNameTemplate, GinkgoParallelProcess())
-
-	BeforeAll(func() {
-		// Create the CRP.
-		crp := &placementv1beta1.ClusterResourcePlacement{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: crpName,
-				// Add a custom finalizer; this would allow us to better observe
-				// the behavior of the controllers.
-				Finalizers: []string{customDeletionBlockerFinalizer},
-			},
-			Spec: placementv1beta1.PlacementSpec{
-				ResourceSelectors: []placementv1beta1.ResourceSelectorTerm{
-					{
-						Group:   "",
-						Kind:    "Namespace",
-						Version: "v1",
-						Name:    fleetSystemNS,
-					},
-				},
-				Strategy: placementv1beta1.RolloutStrategy{
-					RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-						UnavailablePeriodSeconds: ptr.To(5),
-					},
-				},
-			},
-		}
-		By(fmt.Sprintf("creating placement %s", crpName))
-		Expect(hubClient.Create(ctx, crp)).To(Succeed(), "Failed to create CRP %s", crpName)
-	})
-
-	AfterAll(func() {
-		By(fmt.Sprintf("deleting placement %s", crpName))
-		cleanupPlacement(types.NamespacedName{Name: crpName})
-	})
-
-	It("should update CRP status as expected", func() {
-		crpStatusUpdatedActual := func() error {
-			crp := &placementv1beta1.ClusterResourcePlacement{}
-			if err := hubClient.Get(ctx, types.NamespacedName{Name: crpName}, crp); err != nil {
-				return err
-			}
-
-			wantStatus := placementv1beta1.PlacementStatus{
-				Conditions: []metav1.Condition{
-					{
-						Type:               string(placementv1beta1.ClusterResourcePlacementScheduledConditionType),
-						Status:             metav1.ConditionFalse,
-						Reason:             condition.InvalidResourceSelectorsReason,
-						ObservedGeneration: crp.Generation,
-					},
-				},
-			}
-			if diff := cmp.Diff(crp.Status, wantStatus, placementStatusCmpOptions...); diff != "" {
-				return fmt.Errorf("CRP status diff (-got, +want): %s", diff)
-			}
-			return nil
-		}
-		Eventually(crpStatusUpdatedActual, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to update CRP %s status as expected", crpName)
-	})
-
-	It("can delete the CRP", func() {
-		// Delete the CRP.
-		crp := &placementv1beta1.ClusterResourcePlacement{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: crpName,
-			},
-		}
-		Expect(hubClient.Delete(ctx, crp)).To(Succeed(), "Failed to delete CRP %s", crpName)
-	})
 
 	It("should remove controller finalizers from CRP", func() {
 		finalizerRemovedActual := allFinalizersExceptForCustomDeletionBlockerRemovedFromPlacementActual(types.NamespacedName{Name: crpName})
@@ -1051,10 +971,10 @@ var _ = Describe("validating CRP revision history allowing single revision when 
 				},
 				Strategy: placementv1beta1.RolloutStrategy{
 					RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-						UnavailablePeriodSeconds: ptr.To(5),
+						UnavailablePeriodSeconds: new(5),
 					},
 				},
-				RevisionHistoryLimit: ptr.To(int32(1)),
+				RevisionHistoryLimit: new(int32(1)),
 			},
 		}
 		By(fmt.Sprintf("creating placement %s", crpName))
@@ -1145,7 +1065,7 @@ var _ = Describe("validating CRP revision history allowing multiple revisions wh
 				},
 				Strategy: placementv1beta1.RolloutStrategy{
 					RollingUpdate: &placementv1beta1.RollingUpdateConfig{
-						UnavailablePeriodSeconds: ptr.To(5),
+						UnavailablePeriodSeconds: new(5),
 					},
 				},
 			},
@@ -1335,7 +1255,7 @@ var _ = Describe("creating CRP and checking selected resources order", Ordered, 
 			},
 			Spec: corev1.PersistentVolumeClaimSpec{
 				AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-				StorageClassName: ptr.To("standard"),
+				StorageClassName: new("standard"),
 				Resources: corev1.VolumeResourceRequirements{
 					Requests: corev1.ResourceList{
 						corev1.ResourceStorage: apiResource.MustParse("1Gi"),
@@ -1415,7 +1335,7 @@ var _ = Describe("creating CRP and checking selected resources order", Ordered, 
 })
 
 func createResourcesForMultipleResourceSnapshots() {
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		var secret corev1.Secret
 		Expect(utils.GetObjectFromManifest("../integration/manifests/resources/test-large-secret.yaml", &secret)).Should(Succeed(), "Failed to read large secret from file")
 		secret.Namespace = appNamespace().Name
@@ -1525,7 +1445,7 @@ func checkIfPlacedLargeSecretResourcesOnTargetMemberClusters(targetMemberCluster
 func secretsPlacedOnClusterActual(cluster *framework.Cluster) func() error {
 	workNamespaceName := fmt.Sprintf(workNamespaceNameTemplate, GinkgoParallelProcess())
 	return func() error {
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			if err := validateSecretOnCluster(cluster, types.NamespacedName{Name: fmt.Sprintf(appSecretNameTemplate, i), Namespace: workNamespaceName}); err != nil {
 				return err
 			}

@@ -209,7 +209,7 @@ var _ = Describe("Test MemberCluster Controller", func() {
 			result, err = r.Reconcile(ctx, ctrl.Request{
 				NamespacedName: memberClusterNamespacedName,
 			})
-			Expect(result).Should(Equal(ctrl.Result{Requeue: true}))
+			Expect(result).Should(Equal(ctrl.Result{RequeueAfter: time.Second}))
 			Expect(err).Should(Succeed())
 
 			By("verify mc joined status is set to be false")
@@ -256,7 +256,7 @@ var _ = Describe("Test MemberCluster Controller", func() {
 			Expect(k8sClient.Get(ctx, memberClusterNamespacedName, &mc)).Should(Succeed())
 
 			By("Create works in the cluster namespace")
-			for i := 0; i < 10; i++ {
+			for i := range 10 {
 				work := placementv1beta1.Work{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      fmt.Sprintf("work%d", i),
@@ -281,11 +281,11 @@ var _ = Describe("Test MemberCluster Controller", func() {
 			result, err = r.Reconcile(ctx, ctrl.Request{
 				NamespacedName: memberClusterNamespacedName,
 			})
-			Expect(result).Should(Equal(ctrl.Result{Requeue: true}))
+			Expect(result).Should(Equal(ctrl.Result{RequeueAfter: time.Second}))
 			Expect(err).Should(Succeed())
 
 			By("check the workers objects don't have finalizer")
-			for i := 0; i < 10; i++ {
+			for i := range 10 {
 				work := placementv1beta1.Work{}
 				Expect(k8sClient.Get(ctx, types.NamespacedName{Name: fmt.Sprintf("work%d", i), Namespace: namespaceName}, &work)).Should(Succeed())
 				Expect(work.Finalizers).Should(BeEmpty())
@@ -582,7 +582,7 @@ var _ = Describe("Test MemberCluster Controller", func() {
 			result, err = r.Reconcile(ctx, ctrl.Request{
 				NamespacedName: memberClusterNamespacedName,
 			})
-			Expect(result).Should(Equal(ctrl.Result{Requeue: true}))
+			Expect(result).Should(Equal(ctrl.Result{RequeueAfter: time.Second}))
 			Expect(err).Should(Succeed())
 
 			// check the cluster namespace is being deleted. There is no namespace controller so it won't be removed
@@ -703,7 +703,7 @@ var _ = Describe("Test MemberCluster Controller", func() {
 			result, err = r.Reconcile(ctx, ctrl.Request{
 				NamespacedName: memberClusterNamespacedName,
 			})
-			Expect(result).Should(Equal(ctrl.Result{Requeue: true}))
+			Expect(result).Should(Equal(ctrl.Result{RequeueAfter: time.Second}))
 			Expect(err).Should(Succeed())
 
 			// check the member cluster namespace is being deleted. There is no namespace controller, so it won't be removed

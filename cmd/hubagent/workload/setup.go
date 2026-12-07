@@ -194,7 +194,7 @@ func SetupControllers(ctx context.Context, wg *sync.WaitGroup, mgr ctrl.Manager,
 
 	// Prepare a namespace deny list for namespaces.
 	var userDefinedSkippedNSNames []string
-	for _, ns := range strings.Split(opts.PlacementMgmtOpts.SkippedPropagatingNamespaces, ";") {
+	for ns := range strings.SplitSeq(opts.PlacementMgmtOpts.SkippedPropagatingNamespaces, ";") {
 		if ns != "" {
 			userDefinedSkippedNSNames = append(userDefinedSkippedNSNames, ns)
 		}
@@ -225,6 +225,8 @@ func SetupControllers(ctx context.Context, wg *sync.WaitGroup, mgr ctrl.Manager,
 	dynamicInformerManager := informer.NewInformerManager(dynamicClient, opts.CtrlMgrOpts.ResyncPeriod.Duration, ctx.Done())
 	validator.ResourceInformer = dynamicInformerManager // webhook needs this to check resource scope
 	validator.RestMapper = mgr.GetRESTMapper()          // webhook needs this to validate GVK of resource selector
+	// webhook needs this to deny placements that select namespaces which cannot be placed
+	validator.ResourceEligibilityChecker = v0ResourceEligibilityChecker
 
 	// Set up  a custom controller to reconcile placement objects
 	resourceSelectorResolver := controller.ResourceSelectorResolver{
@@ -528,15 +530,12 @@ func SetupControllers(ctx context.Context, wg *sync.WaitGroup, mgr ctrl.Manager,
 			int(math.Ceil(float64(opts.PlacementMgmtOpts.MaxFleetSize)/50)*math.Ceil(float64(opts.PlacementMgmtOpts.MaxConcurrentClusterPlacement)/10)))
 		klog.Info("Starting the scheduler")
 		// Scheduler must run in a separate goroutine as Run() is a blocking call.
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-
+		wg.Go(func() {
 			// Run() blocks and is set to exit on context cancellation.
 			defaultScheduler.Run(ctx)
 
 			klog.InfoS("The scheduler has exited")
-		}()
+		})
 
 		// Set up the watchers for the controller
 		klog.Info("Setting up the clusterResourcePlacement watcher for scheduler")
