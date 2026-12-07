@@ -39,6 +39,11 @@ COPY pkg/ pkg/
 # reads the kernel FIPS flag. CGO_ENABLED=0 then needs no C toolchain, and no
 # libc or libcrypto in the runtime image.
 #
+# Keep MS_GO_NOSYSTEMCRYPTO=1 when bumping the toolchain. With Go 1.26 the
+# build fails without it. From Go 1.27 on, CGO_ENABLED=0 alone selects a
+# cgo-less OpenSSL backend, so the build would pass and the binary would then
+# panic at startup, as the distroless static image has no libcrypto.
+#
 # These images are not FIPS 140 compliant. Running one with GODEBUG=fips140=on
 # or GOFIPS=1 panics on purpose, because no FIPS crypto backend is built in.
 # See https://github.com/microsoft/go/blob/microsoft/main/eng/doc/fips/README.md
