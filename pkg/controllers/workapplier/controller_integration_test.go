@@ -1187,32 +1187,37 @@ var _ = Describe("applying manifests", func() {
 		})
 
 		It("can mark the job as complete", func() {
-			gotJob := &batchv1.Job{}
-			Expect(memberClient1.Get(ctx, client.ObjectKey{Namespace: nsName, Name: jobName}, gotJob)).To(Succeed(), "Failed to retrieve the Job object")
+			// The work applier may update the Job object at any time; retry on conflicts.
+			Eventually(func() error {
+				gotJob := &batchv1.Job{}
+				if err := memberClient1.Get(ctx, client.ObjectKey{Namespace: nsName, Name: jobName}, gotJob); err != nil {
+					return fmt.Errorf("failed to retrieve the Job object: %w", err)
+				}
 
-			// Since Kubernetes 1.31 (the version is set by ENVTEST_K8S_VERSION in the Makefile), the API server
-			// requires the SuccessCriteriaMet condition before the Complete condition, as the Job controller sets both.
-			now := metav1.Now()
-			gotJob.Status = batchv1.JobStatus{
-				StartTime:      &now,
-				CompletionTime: &now,
-				Succeeded:      ptr.Deref(gotJob.Spec.Completions, 1),
-				Conditions: []batchv1.JobCondition{
-					{
-						Type:               batchv1.JobSuccessCriteriaMet,
-						Status:             corev1.ConditionTrue,
-						LastProbeTime:      now,
-						LastTransitionTime: now,
+				// Since Kubernetes 1.31 (the version is set by ENVTEST_K8S_VERSION in the Makefile), the API server
+				// requires the SuccessCriteriaMet condition before the Complete condition, as the Job controller sets both.
+				now := metav1.Now()
+				gotJob.Status = batchv1.JobStatus{
+					StartTime:      &now,
+					CompletionTime: &now,
+					Succeeded:      ptr.Deref(gotJob.Spec.Completions, 1),
+					Conditions: []batchv1.JobCondition{
+						{
+							Type:               batchv1.JobSuccessCriteriaMet,
+							Status:             corev1.ConditionTrue,
+							LastProbeTime:      now,
+							LastTransitionTime: now,
+						},
+						{
+							Type:               batchv1.JobComplete,
+							Status:             corev1.ConditionTrue,
+							LastProbeTime:      now,
+							LastTransitionTime: now,
+						},
 					},
-					{
-						Type:               batchv1.JobComplete,
-						Status:             corev1.ConditionTrue,
-						LastProbeTime:      now,
-						LastTransitionTime: now,
-					},
-				},
-			}
-			Expect(memberClient1.Status().Update(ctx, gotJob)).To(Succeed(), "Failed to mark the Job object as complete")
+				}
+				return memberClient1.Status().Update(ctx, gotJob)
+			}, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to mark the Job object as complete")
 		})
 
 		It("should report the completed job as available", func() {
