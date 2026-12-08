@@ -236,7 +236,11 @@ var _ = Describe("scheduling CRPs with no scheduling policy specified", func() {
 		})
 
 		It("should mark the binding for the cluster that has left as unscheduled", func() {
-			unscheduledBindingsCreatedActual := unscheduledBindingsCreatedOrUpdatedForClustersActual([]string{leavingMemberClusterName}, updatedZeroScoreByCluster, crpKey, policySnapshotName)
+			// The binding was never bound in this suite, so the state it had before being unscheduled is scheduled.
+			previousStateByUnscheduledCluster := map[string]placementv1beta1.BindingState{
+				leavingMemberClusterName: placementv1beta1.BindingStateScheduled,
+			}
+			unscheduledBindingsCreatedActual := unscheduledBindingsCreatedOrUpdatedForClustersActual([]string{leavingMemberClusterName}, previousStateByUnscheduledCluster, updatedZeroScoreByCluster, crpKey, policySnapshotName)
 			Eventually(unscheduledBindingsCreatedActual, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to mark the binding as unscheduled")
 			Consistently(unscheduledBindingsCreatedActual, consistentlyDuration, consistentlyInterval).Should(Succeed(), "Failed to mark the binding as unscheduled")
 		})
