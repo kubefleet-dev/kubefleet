@@ -7,12 +7,14 @@ on:
       - ".github/workflows/**"
       - ".github/release.yml"
       - "hack/release/**"
+      - "hack/kubefleet-weekly/**"
   pull_request:
     branches: [main, "release-*"]
     paths:
       - ".github/workflows/**"
       - ".github/release.yml"
       - "hack/release/**"
+      - "hack/kubefleet-weekly/**"
 
 permissions:
   contents: read
@@ -53,3 +55,29 @@ jobs:
 
       - name: Test the release scripts
         run: ./hack/release/test-release-scripts.sh
+
+  kubefleet-weekly-tests:
+    name: KubeFleet Weekly tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+
+      - name: Test the digest
+        run: node --test hack/kubefleet-weekly/digest.test.mjs
+
+      - name: Preview the sample Slack digest
+        run: node hack/kubefleet-weekly/sample-preview.mjs
