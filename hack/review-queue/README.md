@@ -11,9 +11,13 @@ Nothing here changes GitHub. The page only reads.
 You need Python 3 and the `gh` CLI, logged in.
 
 ```bash
-python3 hack/review-queue/build.py
-open hack/review-queue/index.html
+make review-queue
 ```
+
+This builds the page with the rules and the page in your checkout, then opens
+it. Run it again after changing `build.py` or `index.html` to see the change.
+The pull requests always come from GitHub. Without `make`, run
+`python3 hack/review-queue/build.py` and open `hack/review-queue/index.html`.
 
 The page opens on your own queue, because the script asks `gh` who you are.
 Anyone else can pick their name under **You are**, or open a link that ends
@@ -75,7 +79,7 @@ Nobody is asked for a review automatically.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s hack/review-queue -v
+make review-queue-test
 ```
 
 The cases are real pull requests recorded on 2026-12-08 in
