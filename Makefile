@@ -216,8 +216,8 @@ REVIEW_QUEUE_PAGE := hack/review-queue/index.html
 .PHONY: review-queue
 review-queue: ## Build the review queue page from this checkout and open it
 	python3 hack/review-queue/build.py
-	@if [ "$$(uname)" = Darwin ]; then open $(REVIEW_QUEUE_PAGE); \
-	elif command -v xdg-open >/dev/null 2>&1; then xdg-open $(REVIEW_QUEUE_PAGE); \
+	@if [ "$$(uname)" = Darwin ] && open $(REVIEW_QUEUE_PAGE); then :; \
+	elif command -v xdg-open >/dev/null 2>&1 && xdg-open $(REVIEW_QUEUE_PAGE) >/dev/null 2>&1; then :; \
 	else echo "Open $(REVIEW_QUEUE_PAGE) in a browser."; fi
 
 .PHONY: review-queue-test
