@@ -50,6 +50,10 @@ the last reply, unless another reviewer wrote that reply. When some reviewers
 had their threads resolved and others left comments with no thread, the author
 is next.
 
+One known gap: when a reviewer's earlier threads are all resolved and they then
+leave a new comment with no thread, the page says it waits on that reviewer,
+not the author.
+
 The time of the last push is the date of the last commit. That is when the
 commit was made, which can be earlier than the push.
 
@@ -105,9 +109,9 @@ made:
 Once on, the page is rebuilt every hour at 17 minutes past and published at
 `/review-queue/`.
 
-To turn it off, first set Settings, Pages, Source back to **Deploy from a
-branch** with `gh-pages`, then remove the variable. Removing only the variable
-stops chart updates too, and leaves the last page up.
+To turn it off, remove the variable, then set Settings, Pages, Source back to
+**Deploy from a branch** with `gh-pages` and `/ (root)`. Removing only the
+variable stops chart updates too, and leaves the last page up.
 
 Pages serves one site per repository, so the published site also carries the
 Helm chart repository from the `gh-pages` branch at `/charts/`. That is the

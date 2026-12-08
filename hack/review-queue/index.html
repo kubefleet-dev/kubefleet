@@ -412,7 +412,8 @@
   }
   function card(p) {
     var k = kindOf(p), d = daysSince(p.since), mine = me && involves(p, me, "waiting") && k !== "draft";
-    var areas = p.areas.slice(0, 3).map(function (a) { return "<code>" + esc(a) + "</code>"; }).join("");
+    var areas = p.areas.slice(0, 3).map(function (a) { return "<code>" + esc(a) + "</code>"; }).join("") +
+      (p.areas.length > 3 ? ' <span class="muted">+' + (p.areas.length - 3) + " more</span>" : "");
     return '<article class="pr t-' + k + (mine ? " mine" : "") + '" id="pr-' + p.number + '"><div class="main cols">' +
       '<div style="min-width:0"><h2><a href="' + href(p.url) + '" title="' + esc(p.title) + '">' + esc(p.title) + '</a><span class="num">#' + p.number + "</span>" +
         (mine ? '<span class="you">You</span>' : "") + '</h2><div class="next">' + nextStep(p) + "</div></div>" +
@@ -535,7 +536,7 @@
       if (exact && String(p.number) !== q.slice(1)) { return false; }
       if (q && !exact && haystack(p).indexOf(q) < 0) { return false; }
       if (state.person && !involves(p, state.person, state.role)) { return false; }
-      if (state.area && !p.areas.some(function (a) { return a.indexOf(state.area) === 0; })) { return false; }
+      if (state.area && !p.areas.some(function (a) { return a === state.area || a.indexOf(state.area + "/") === 0; })) { return false; }
       if (state.stale && daysSince(p.since) < 7) { return false; }
       if (state.failing && !p.failing.length) { return false; }
       if (state.noissue && p.issues.length) { return false; }
