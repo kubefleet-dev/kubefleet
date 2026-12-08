@@ -3,11 +3,8 @@
 #
 # The builder stage always runs on the build host's own platform
 # (--platform=$BUILDPLATFORM) and cross-compiles for each target platform, so
-# the Go toolchain, cgo and gcc never execute under QEMU. Running the builder
-# per target under emulation crashed gcc's cc1 ("internal compiler error:
-# Segmentation fault" / "cgo: gcc produced no output" in runtime/cgo and net)
-# and, when it did not crash, took over an hour per image. Only the final
-# distroless stage is per-target, and it runs no commands.
+# the Go toolchain never executes under QEMU. Only the final distroless stage
+# is per-target, and it runs no commands.
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/oss/go/microsoft/golang:1.26.11-1 AS builder
 
 WORKDIR /workspace
@@ -25,44 +22,43 @@ RUN go mod download
 # produces a correctly built binary per architecture.
 ARG TARGETOS
 ARG TARGETARCH
-ARG BUILDARCH
-
-# GOEXPERIMENT=systemcrypto requires CGO_ENABLED=1. Its OpenSSL backend
-# dlopen()s libcrypto at run time, so no OpenSSL headers are needed to build -
-# only a C compiler and libc headers for the target architecture. When the
-# target differs from the architecture this stage runs on, install Debian's
-# cross toolchain for it. Either way /usr/local/bin/target-gcc ends up pointing
-# at the right compiler. BUILDARCH is this stage's own architecture because the
-# stage is pinned to --platform=$BUILDPLATFORM above.
-RUN set -eu; \
-    if [ "${TARGETARCH}" = "${BUILDARCH}" ]; then \
-        ln -s /usr/bin/gcc /usr/local/bin/target-gcc; \
-    else \
-        case "${TARGETARCH}" in \
-            arm64) pkg=gcc-aarch64-linux-gnu; triple=aarch64-linux-gnu ;; \
-            amd64) pkg=gcc-x86-64-linux-gnu; triple=x86_64-linux-gnu ;; \
-            *) echo "unsupported TARGETARCH ${TARGETARCH}" >&2; exit 1 ;; \
-        esac; \
-        apt-get update; \
-        apt-get install -y --no-install-recommends "${pkg}" "libc6-dev-${TARGETARCH}-cross"; \
-        rm -rf /var/lib/apt/lists/*; \
-        ln -s "/usr/bin/${triple}-gcc" /usr/local/bin/target-gcc; \
-    fi
 
 # Copy the go source
 COPY cmd/hubagent/ cmd/hubagent/
 COPY apis/ apis/
 COPY pkg/ pkg/
 
-# Build for the target platform with the compiler selected above.
-RUN echo "Building hubagent with GOOS=${TARGETOS} GOARCH=${TARGETARCH} CC=$(readlink -f /usr/local/bin/target-gcc)" && \
-    CGO_ENABLED=1 CC=target-gcc GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOEXPERIMENT=systemcrypto go build -o hubagent ./cmd/hubagent/
+# Build a static binary that uses the Go standard library cryptography.
+#
+# The Microsoft build of Go defaults to the systemcrypto backend, which loads
+# OpenSSL from the runtime image and panics during initialization on a node
+# whose kernel is in FIPS mode (/proc/sys/crypto/fips_enabled is 1) unless that
+# OpenSSL has a FIPS provider. The distroless images ship none, so the agents
+# crash-looped on FIPS-enabled nodes. MS_GO_NOSYSTEMCRYPTO=1 is the documented
+# switch that disables the backend. A binary built without the backend never
+# reads the kernel FIPS flag. CGO_ENABLED=0 then needs no C toolchain, and no
+# libc or libcrypto in the runtime image.
+#
+# Keep MS_GO_NOSYSTEMCRYPTO=1 when bumping the toolchain. With Go 1.26 the
+# build fails without it. From Go 1.27 on, CGO_ENABLED=0 alone selects a
+# cgo-less OpenSSL backend, so the build would pass and the binary would then
+# panic at startup, as the distroless static image has no libcrypto.
+#
+# These images are not FIPS 140 compliant. See
+# https://github.com/microsoft/go/blob/microsoft/main/eng/doc/fips/README.md
+#
+# Running one with GODEBUG=fips140=on or GOFIPS=1 panics at startup with "FIPS
+# mode requested ... but no supported crypto backend is enabled". This is the
+# toolchain's own check (src/crypto/internal/backend/nobackend.go in the
+# Microsoft build of Go 1.26); the README above does not cover this case.
+RUN echo "Building hubagent with GOOS=${TARGETOS} GOARCH=${TARGETARCH}" && \
+    CGO_ENABLED=0 MS_GO_NOSYSTEMCRYPTO=1 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o hubagent ./cmd/hubagent/
 
 # Use distroless as minimal base image to package the hubagent binary.
 # The pinned digest must reference a multi-arch image index so BuildKit can
 # resolve the matching base layer for each target architecture.
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
-FROM gcr.io/distroless/base:nonroot@sha256:7fe4df6a4413adf5889960d345a28b4574aea0872ea47684c7244c8d88027dca
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 WORKDIR /
 COPY --link --from=builder /workspace/hubagent .
 USER 65532:65532
