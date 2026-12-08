@@ -49,11 +49,12 @@ query($owner: String!, $name: String!, $after: String) {
           nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Team { slug } } }
         }
         latestReviews(first: 30) { nodes { state submittedAt author { login __typename } } }
+        latestOpinionatedReviews(first: 30) { nodes { state submittedAt author { login __typename } } }
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup {
           state
-          contexts(first: 80) { nodes { __typename ... on CheckRun { name conclusion } ... on StatusContext { context state } } }
+          contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion } ... on StatusContext { context state } } }
         } } } }
-        reviewThreads(first: 60) {
+        reviewThreads(last: 100) {
           nodes {
             isResolved isOutdated
             opener: comments(first: 1) { nodes { author { login __typename } } }
@@ -113,10 +114,16 @@ query($owner: String!, $name: String!, $since: GitTimestamp!, $after: String) {
 # ---------------------------------------------------------------------------
 
 def is_bot(actor):
+    """True for bots. A missing actor is a deleted user, which counts as a bot in reviews and threads."""
     if not actor:
         return True
     login = actor.get("login", "")
     return actor.get("__typename") == "Bot" or login.endswith("[bot]") or login.lower() in BOTS
+
+
+def is_bot_author(actor):
+    """True when a pull request was opened by a bot. A deleted user's pull request is still shown."""
+    return actor is not None and is_bot(actor)
 
 
 def login_of(actor):
@@ -126,6 +133,10 @@ def login_of(actor):
 def last_commit(pr):
     nodes = pr["commits"]["nodes"]
     return nodes[0]["commit"] if nodes else {}
+
+
+# A failing rollup whose failing check is not in the fetched list.
+UNLISTED_CHECK = "a check not listed here"
 
 
 def split_checks(pr):
@@ -138,6 +149,9 @@ def split_checks(pr):
             or check.get("state") in ("FAILURE", "ERROR")
         if failed:
             (advisory if name in ADVISORY_CHECKS else blocking).add(name)
+    # The list of checks is capped. When the rollup failed and no listed check did, one past the cap failed.
+    if rollup.get("state") in ("FAILURE", "ERROR") and not blocking and not advisory:
+        blocking.add(UNLISTED_CHECK)
     return sorted(blocking), sorted(advisory), rollup.get("state")
 
 
@@ -162,11 +176,23 @@ def find_blockers(pr, open_prs, default_branch="main"):
 
 
 def decide(pr, blockers=()):
-    """Decides who a pull request is waiting on. The first rule that matches wins."""
+    """Decides who a pull request is waiting on. The first rule that matches wins.
+
+    The time of the last push is taken from the date of the last commit, which
+    is when the commit was made, not when it was pushed.
+    """
     author = login_of(pr["author"])
     pushed = last_commit(pr).get("committedDate") or pr["createdAt"]
     failing, advisory, checks = split_checks(pr)
-    reviews = [r for r in pr["latestReviews"]["nodes"] if not is_bot(r["author"]) and r["author"]["login"] != author]
+
+    def human(nodes):
+        return [r for r in nodes if not is_bot(r["author"]) and r["author"]["login"] != author]
+
+    # latestReviews holds each reviewer's newest review of any kind, so a comment hides an
+    # earlier approval. latestOpinionatedReviews holds the newest approval or change request.
+    latest = human(pr["latestReviews"]["nodes"])
+    opinions = human(pr["latestOpinionatedReviews"]["nodes"])
+    opinion_of = {r["author"]["login"]: r for r in opinions}
 
     requested, teams, requested_at = [], [], {}
     for node in pr["reviewRequests"]["nodes"]:
@@ -184,12 +210,15 @@ def decide(pr, blockers=()):
             if who.get("login"):
                 requested_at[who["login"]] = event["createdAt"]
 
+    shown = {r["author"]["login"]: r["state"] for r in latest}
+    shown.update({login: r["state"] for login, r in opinion_of.items()})
+
     def verdict(kind, who, reason, since):
         return {
             "kind": kind, "who": sorted(set(who)), "reason": reason, "since": since,
             "blockedBy": list(blockers), "requested": sorted(requested), "teams": sorted(teams),
             "checks": checks, "failing": failing, "advisory": advisory,
-            "reviewed": [{"login": r["author"]["login"], "state": r["state"]} for r in reviews],
+            "reviewed": [{"login": login, "state": state} for login, state in sorted(shown.items())],
         }
 
     if pr["isDraft"]:
@@ -201,25 +230,39 @@ def decide(pr, blockers=()):
     if failing:
         return verdict("author", [author], "Failing checks: " + ", ".join(failing), pushed)
 
-    blocking = [r for r in reviews if r["state"] == "CHANGES_REQUESTED"]
+    # A change request is answered by a new commit, or by asking that reviewer again.
+    blocking = [r for r in opinions if r["state"] == "CHANGES_REQUESTED"]
     if blocking:
-        fresh = [r for r in blocking if pushed <= r["submittedAt"]]
-        if not fresh:
+        fresh = [r for r in blocking
+                 if pushed <= r["submittedAt"] and requested_at.get(r["author"]["login"], "") <= r["submittedAt"]]
+        if fresh:
+            return verdict("author", [author], "Changes requested by " + ", ".join(r["author"]["login"] for r in fresh),
+                           min(r["submittedAt"] for r in fresh))
+        if any(pushed > r["submittedAt"] for r in blocking):
             return verdict("reviewer", [r["author"]["login"] for r in blocking], "New commits since changes were requested", pushed)
-        return verdict("author", [author], "Changes requested by " + ", ".join(r["author"]["login"] for r in fresh),
-                       min(r["submittedAt"] for r in fresh))
+        return verdict("reviewer", [r["author"]["login"] for r in blocking], "Review requested again after changes were requested",
+                       max(requested_at.get(r["author"]["login"], pushed) for r in blocking))
 
+    approved_at = {login: r["submittedAt"] for login, r in opinion_of.items() if r["state"] == "APPROVED"}
     owed_by_author, owed_by_reviewer = [], []
+    threads_of, open_threads_of = collections.Counter(), collections.Counter()
     for thread in pr["reviewThreads"]["nodes"]:
-        if thread["isResolved"] or thread["isOutdated"] or not thread["opener"]["nodes"] or not thread["latest"]["nodes"]:
+        if not thread["opener"]["nodes"] or not thread["latest"]["nodes"]:
             continue
-        opener, latest = thread["opener"]["nodes"][0], thread["latest"]["nodes"][0]
+        opener, last = thread["opener"]["nodes"][0], thread["latest"]["nodes"][0]
         if is_bot(opener["author"]):
             continue
-        if login_of(latest["author"]) == author:
-            owed_by_reviewer.append((opener["author"]["login"], latest["createdAt"]))
+        threads_of[opener["author"]["login"]] += 1
+        if thread["isResolved"] or thread["isOutdated"]:
+            continue
+        # An approval given after the last reply settles that reviewer's thread.
+        if approved_at.get(opener["author"]["login"], "") > last["createdAt"]:
+            continue
+        open_threads_of[opener["author"]["login"]] += 1
+        if login_of(last["author"]) == author:
+            owed_by_reviewer.append((opener["author"]["login"], last["createdAt"]))
         else:
-            owed_by_author.append((login_of(latest["author"]), latest["createdAt"]))
+            owed_by_author.append((login_of(last["author"]), last["createdAt"]))
     if owed_by_author:
         return verdict("author", [author], f"{len(owed_by_author)} open review thread(s) need an answer",
                        min(t for _, t in owed_by_author))
@@ -228,7 +271,7 @@ def decide(pr, blockers=()):
         return verdict("reviewer", reviewers_owing, "The author answered the open review thread(s)",
                        min(t for _, t in owed_by_reviewer))
 
-    approvals = [r for r in reviews if r["state"] == "APPROVED"]
+    approvals = [r for r in opinions if r["state"] == "APPROVED"]
     if pr["reviewDecision"] == "APPROVED" or (pr["reviewDecision"] is None and approvals):
         since = max((r["submittedAt"] for r in approvals), default=pushed)
         if checks in ("PENDING", "EXPECTED"):
@@ -238,12 +281,17 @@ def decide(pr, blockers=()):
     if requested:
         return verdict("reviewer", requested, "Review requested", min(requested_at.get(l, ready_at) for l in requested))
 
-    commented = [r for r in reviews if r["state"] == "COMMENTED"]
+    # Reviewers who only commented. One who also approved is counted as an approval above.
+    commented = [r for r in latest if r["state"] == "COMMENTED" and r["author"]["login"] not in opinion_of]
     if commented:
         newest = max(r["submittedAt"] for r in commented)
+        names = sorted({r["author"]["login"] for r in commented})
         if pushed > newest:
-            return verdict("reviewer", [r["author"]["login"] for r in commented], "New commits since the last review comments", pushed)
-        return verdict("author", [author], "Review comments from " + ", ".join(sorted({r["author"]["login"] for r in commented})), newest)
+            return verdict("reviewer", names, "New commits since the last review comments", pushed)
+        settled = [n for n in names if threads_of[n] and not open_threads_of[n]]
+        if settled:
+            return verdict("reviewer", settled, "The review threads are resolved", newest)
+        return verdict("author", [author], "Review comments from " + ", ".join(names), newest)
     if approvals:
         return verdict("reviewer", [], "Needs more approvals", max(r["submittedAt"] for r in approvals))
 
@@ -323,7 +371,7 @@ def fetch_commit_logins(owner, name, days=365):
     return names
 
 
-def cached(key, fetch):
+def cached(repo, key, fetch):
     """Keeps a fetched value for the rest of the day, so local runs stay fast."""
     path = os.path.join(HERE, ".cache.json")
     today = datetime.date.today().isoformat()
@@ -331,8 +379,8 @@ def cached(key, fetch):
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             cache = json.load(f)
-    if cache.get("day") != today:
-        cache = {"day": today}
+    if cache.get("day") != today or cache.get("repo") != repo:
+        cache = {"day": today, "repo": repo}
     if key not in cache:
         cache[key] = fetch()
         with open(path, "w", encoding="utf-8") as f:
@@ -377,9 +425,13 @@ def viewer():
 def build(args):
     owner, name = args.repo.split("/")
     checkout = os.path.abspath(args.checkout)
+    try:
+        run(["git", "-C", checkout, "rev-parse", "--verify", "--quiet", args.ref + "^{commit}"])
+    except subprocess.CalledProcessError:
+        sys.exit(f"{args.ref} is not a commit in {checkout}. Pass --ref, for example --ref HEAD.")
     maintainers, names = read_maintainers(checkout)
-    names = {**cached("logins", lambda: fetch_commit_logins(owner, name)), **names}
-    reviewed = {p: collections.Counter(c) for p, c in cached("reviews", lambda: fetch_review_history(owner, name)).items()}
+    names = {**cached(args.repo, "logins", lambda: fetch_commit_logins(owner, name)), **names}
+    reviewed = {p: collections.Counter(c) for p, c in cached(args.repo, "reviews", lambda: fetch_review_history(owner, name)).items()}
     raw, default_branch = fetch_open(owner, name)
 
     recent = {names[a] for a in git_authors(checkout, args.ref, "120 days ago") if a in names}
@@ -389,7 +441,7 @@ def build(args):
     for pr in raw:
         item = {
             "number": pr["number"], "title": pr["title"], "url": pr["url"], "author": login_of(pr["author"]),
-            "bot": is_bot(pr["author"]), "createdAt": pr["createdAt"], "updatedAt": pr["updatedAt"],
+            "bot": is_bot_author(pr["author"]), "createdAt": pr["createdAt"], "updatedAt": pr["updatedAt"],
             "base": pr["baseRefName"], "additions": pr["additions"], "deletions": pr["deletions"], "files": pr["changedFiles"],
             "labels": [l["name"] for l in pr["labels"]["nodes"]],
             "issues": [{"number": i["number"], "title": i["title"], "url": i["url"], "author": login_of(i["author"])}

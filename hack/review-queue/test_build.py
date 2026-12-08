@@ -1,8 +1,8 @@
 """Tests for the review queue rules.
 
 The cases are real pull requests recorded from kubefleet-dev/kubefleet on
-2026-12-08 (testdata/pulls.json). Some cases change one field of a recorded
-pull request to reach a rule that no open pull request hit that day.
+2026-12-08 (testdata/pulls.json). The other cases change a few fields of a
+recorded pull request to reach a rule that no open pull request hit that day.
 
 Run with: python3 -m unittest discover -s hack/review-queue
 """
@@ -20,110 +20,231 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "testdata", "pulls.json"), encoding="utf-8") as f:
     RECORDED = json.load(f)
 PULLS = {pr["number"]: pr for pr in RECORDED["pulls"]}
-DEFAULT_BRANCH = RECORDED["defaultBranch"]
+OPEN = RECORDED["pulls"]
+MAIN = RECORDED["defaultBranch"]
 
 
-def pull(number, **changes):
-    """Returns a copy of a recorded pull request, with some fields changed."""
-    pr = copy.deepcopy(PULLS[number])
-    for key, value in changes.items():
-        pr[key] = value
+def pull(recorded, **changes):
+    """Returns a copy of a recorded pull request, with some top-level fields changed."""
+    pr = copy.deepcopy(PULLS[recorded])
+    pr.update(changes)
     return pr
 
 
-def with_rollup(pr, state, failing=()):
-    pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = {
-        "state": state,
-        "contexts": {"nodes": [{"__typename": "CheckRun", "name": n, "conclusion": "FAILURE"} for n in failing]},
-    }
+def actor(login, kind="User"):
+    return {"login": login, "__typename": kind}
+
+
+def committed(pr, at):
+    pr["commits"]["nodes"][0]["commit"]["committedDate"] = at
+    return pr
+
+
+def checks(pr, state, runs=(), statuses=()):
+    """Replaces the check results: runs are (name, conclusion), statuses are (context, state)."""
+    nodes = [{"__typename": "CheckRun", "name": n, "conclusion": c} for n, c in runs]
+    nodes += [{"__typename": "StatusContext", "context": n, "state": s} for n, s in statuses]
+    pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = {"state": state, "contexts": {"nodes": nodes}}
+    return pr
+
+
+def reviews(pr, latest=None, opinions=None):
+    """Replaces the reviews. Each review is (author, state, submittedAt); author None is a deleted user."""
+    def nodes(items):
+        return {"nodes": [{"author": actor(l) if l else None, "state": s, "submittedAt": t} for l, s, t in items]}
+    if latest is not None:
+        pr["latestReviews"] = nodes(latest)
+    if opinions is not None:
+        pr["latestOpinionatedReviews"] = nodes(opinions)
+    return pr
+
+
+def thread(opener, last, at, resolved=False, outdated=False):
+    return {"isResolved": resolved, "isOutdated": outdated,
+            "opener": {"nodes": [{"author": opener}]},
+            "latest": {"nodes": [{"createdAt": at, "author": last}]}}
+
+
+def threads(pr, *items):
+    pr["reviewThreads"] = {"nodes": list(items)}
+    return pr
+
+
+def asked(pr, login, at):
+    pr["timelineItems"]["nodes"].append({"__typename": "ReviewRequestedEvent", "createdAt": at, "requestedReviewer": actor(login)})
+    return pr
+
+
+def requests(pr, *who):
+    pr["reviewRequests"] = {"nodes": [{"requestedReviewer": w} for w in who]}
     return pr
 
 
 class DecideTest(unittest.TestCase):
 
+    def check(self, name, pr, want):
+        got = build.decide(pr, build.find_blockers(pr, OPEN, MAIN))
+        got = (got["kind"], got["who"], got["reason"], got["since"])
+        self.assertEqual(got, want, f"decide({name}) = {got}, want {want}")
+
     def test_recorded(self):
         cases = [
-            # (pull request, kind, who, reason)
-            (1088, "draft", ["britaniar"], "Draft"),
-            (953, "blocked", [], "Blocked by #951"),
-            (946, "blocked", [], "Blocked by #1072"),
-            (897, "blocked", [], "Blocked by #894"),
-            (1053, "author", ["NopeCharon"], "Has merge conflicts"),
-            (1083, "author", ["britaniar"], "Failing checks: unit-and-integration-tests"),
+            # (pull request, kind, who, reason, since)
+            (1088, "draft", ["britaniar"], "Draft", "2026-12-07T23:33:51Z"),
+            (953, "blocked", [], "Blocked by #951", "2026-12-02T21:25:30Z"),
+            (946, "blocked", [], "Blocked by #1072", "2026-12-02T21:25:20Z"),
+            (897, "blocked", [], "Blocked by #894", "2026-09-08T21:45:10Z"),
+            (1053, "author", ["NopeCharon"], "Has merge conflicts", "2026-11-12T07:56:26Z"),
+            (1083, "author", ["britaniar"], "Failing checks: unit-and-integration-tests", "2026-12-07T23:20:06Z"),
             # markdown-link-check also fails here, but only the test failure is named.
-            (888, "author", ["ytimocin"], "Failing checks: unit-and-integration-tests"),
-            (1072, "author", ["ytimocin"], "2 open review thread(s) need an answer"),
-            (954, "reviewer", ["sjwaight"], "New commits since changes were requested"),
+            (888, "author", ["ytimocin"], "Failing checks: unit-and-integration-tests", "2026-12-01T20:10:38Z"),
+            (1072, "author", ["ytimocin"], "2 open review thread(s) need an answer", "2026-12-07T15:55:42Z"),
+            (954, "reviewer", ["sjwaight"], "New commits since changes were requested", "2026-10-12T20:53:49Z"),
             # Only markdown-link-check fails, which is advisory, so the reviewer is next.
-            (930, "reviewer", ["sjwaight"], "New commits since changes were requested"),
-            (867, "reviewer", ["michaelawyu", "ytimocin"], "New commits since the last review comments"),
-            (900, "reviewer", ["michaelawyu"], "Review requested"),
-            (894, "reviewer", [], "Needs more approvals"),
-            (886, "merge", [], "Approved and green"),
-            (1087, "unassigned", [], "Only the team kubefleet-maintainers is requested"),
-            (385, "unassigned", [], "No reviewer requested"),
+            (930, "reviewer", ["sjwaight"], "New commits since changes were requested", "2026-12-01T20:10:19Z"),
+            (867, "reviewer", ["michaelawyu", "ytimocin"], "New commits since the last review comments", "2026-10-07T15:48:49Z"),
+            # Waits from when michaelawyu was asked, not from when the pull request was opened.
+            (900, "reviewer", ["michaelawyu"], "Review requested", "2026-09-08T22:17:31Z"),
+            (894, "reviewer", [], "Needs more approvals", "2026-11-25T04:05:15Z"),
+            (886, "merge", [], "Approved and green", "2026-10-12T14:30:00Z"),
+            (1087, "unassigned", [], "Only the team kubefleet-maintainers is requested", "2026-12-07T23:32:35Z"),
+            (385, "unassigned", [], "No reviewer requested", "2025-12-23T02:27:08Z"),
             # Says "Stacked on #823", but #823 is no longer open.
-            (824, "unassigned", [], "No reviewer requested"),
+            (824, "unassigned", [], "No reviewer requested", "2026-08-13T21:53:06Z"),
         ]
-        for number, kind, who, reason in cases:
+        for number, kind, who, reason, since in cases:
             with self.subTest(pr=number):
-                pr = PULLS[number]
-                got = build.decide(pr, build.find_blockers(pr, RECORDED["pulls"], DEFAULT_BRANCH))
-                self.assertEqual((got["kind"], got["who"], got["reason"]), (kind, who, reason),
-                                 f"decide(#{number}) = {got['kind']}, {got['who']}, {got['reason']!r}, want {kind}, {who}, {reason!r}")
+                self.check(f"#{number}", PULLS[number], (kind, who, reason, since))
 
-    def test_changed(self):
-        stale = pull(954)
-        stale["commits"]["nodes"][0]["commit"]["committedDate"] = "2020-01-01T00:00:00Z"
-        answered = pull(1072)
-        for thread in answered["reviewThreads"]["nodes"]:
-            for comment in thread["latest"]["nodes"]:
-                comment["author"] = {"login": "ytimocin", "__typename": "User"}
+    def test_recorded_review_list(self):
+        # michaelawyu approved #946 and then commented. The approval is what counts.
+        got = build.decide(PULLS[946])["reviewed"]
+        want = [{"login": "michaelawyu", "state": "APPROVED"}]
+        self.assertEqual(got, want, f"decide(#946) reviewed = {got}, want {want}")
+
+    def test_checks(self):
+        approved = "2026-10-12T14:30:00Z"
+        pushed = "2026-10-07T15:34:13Z"
         cases = [
-            # (name, pull request, kind, who, reason)
-            ("approved while checks still run", with_rollup(pull(886), "PENDING"), "merge", [], "Approved, checks still running"),
-            ("approved with a failing test", with_rollup(pull(886), "FAILURE", ["e2e-tests (default)"]),
-             "author", ["weng271190436"], "Failing checks: e2e-tests (default)"),
-            ("only advisory checks fail", with_rollup(pull(886), "FAILURE", ["codecov/patch", "markdown-link-check"]),
-             "merge", [], "Approved and green"),
-            ("changes requested and no commit since", stale, "author", ["aarvnd"], "Changes requested by sjwaight"),
-            ("the author answered every thread", answered, "reviewer", ["michaelawyu"], "The author answered the open review thread(s)"),
-            ("a draft that is also stacked", pull(953, isDraft=True), "draft", ["ytimocin"], "Draft"),
+            # (name, pull request, (kind, who, reason, since))
+            ("approved while checks run", checks(pull(886), "PENDING"), ("merge", [], "Approved, checks still running", approved)),
+            ("approved while checks are expected", checks(pull(886), "EXPECTED"), ("merge", [], "Approved, checks still running", approved)),
+            ("approved with a failing test", checks(pull(886), "FAILURE", [("e2e-tests (default)", "FAILURE")]),
+             ("author", ["weng271190436"], "Failing checks: e2e-tests (default)", pushed)),
+            ("a check that timed out", checks(pull(886), "FAILURE", [("Lint", "TIMED_OUT")]),
+             ("author", ["weng271190436"], "Failing checks: Lint", pushed)),
+            ("a commit status in error", checks(pull(886), "ERROR", statuses=[("DCO", "ERROR")]),
+             ("author", ["weng271190436"], "Failing checks: DCO", pushed)),
+            ("only advisory checks fail", checks(pull(886), "FAILURE", [("codecov/patch", "FAILURE"), ("markdown-link-check", "FAILURE")]),
+             ("merge", [], "Approved and green", approved)),
+            ("the failing check is past the list", checks(pull(886), "FAILURE"),
+             ("author", ["weng271190436"], "Failing checks: " + build.UNLISTED_CHECK, pushed)),
         ]
-        for name, pr, kind, who, reason in cases:
+        for name, pr, want in cases:
             with self.subTest(name):
-                got = build.decide(pr, build.find_blockers(pr, RECORDED["pulls"], DEFAULT_BRANCH))
-                self.assertEqual((got["kind"], got["who"], got["reason"]), (kind, who, reason),
-                                 f"decide({name}) = {got['kind']}, {got['who']}, {got['reason']!r}, want {kind}, {who}, {reason!r}")
+                self.check(name, pr, want)
+
+    def test_reviews(self):
+        asked_at = "2026-10-13T09:00:00Z"
+        team_only = ("unassigned", [], "Only the team kubefleet-maintainers is requested", "2026-12-07T23:32:35Z")
+        cases = [
+            # (name, pull request, (kind, who, reason, since))
+            ("changes requested and no commit since",
+             committed(pull(954), "2026-10-01T00:00:00Z"),
+             ("author", ["aarvnd"], "Changes requested by sjwaight", "2026-10-12T00:51:26Z")),
+            ("two change requests, nothing pushed since either",
+             reviews(committed(pull(954), "2026-10-01T00:00:00Z"),
+                     opinions=[("sjwaight", "CHANGES_REQUESTED", "2026-10-12T00:51:26Z"),
+                               ("michaelawyu", "CHANGES_REQUESTED", "2026-10-14T00:00:00Z")]),
+             ("author", ["aarvnd"], "Changes requested by sjwaight, michaelawyu", "2026-10-12T00:51:26Z")),
+            ("a commit made the same second as the change request",
+             committed(pull(954), "2026-10-12T00:51:26Z"),
+             ("author", ["aarvnd"], "Changes requested by sjwaight", "2026-10-12T00:51:26Z")),
+            ("asked again after a change request, with no commit",
+             asked(committed(pull(954), "2026-10-01T00:00:00Z"), "sjwaight", asked_at),
+             ("reviewer", ["sjwaight"], "Review requested again after changes were requested", asked_at)),
+            ("an approval followed by a comment from the same reviewer",
+             reviews(pull(894), latest=[("serbrech", "COMMENTED", "2026-11-26T00:00:00Z")]),
+             ("reviewer", [], "Needs more approvals", "2026-11-25T04:05:15Z")),
+            ("approved with no review decision, as when no review is required",
+             pull(894, reviewDecision=None),
+             ("merge", [], "Approved and green", "2026-11-25T04:05:15Z")),
+            ("the author reviewed their own pull request",
+             reviews(pull(1087), latest=[("ytimocin", "CHANGES_REQUESTED", "2026-12-08T00:00:00Z")],
+                     opinions=[("ytimocin", "CHANGES_REQUESTED", "2026-12-08T00:00:00Z")]),
+             team_only),
+            ("a deleted user approved",
+             reviews(pull(1087), latest=[(None, "APPROVED", "2026-12-08T00:00:00Z")],
+                     opinions=[(None, "APPROVED", "2026-12-08T00:00:00Z")]),
+             team_only),
+            ("a bot is the only requested reviewer",
+             requests(pull(1087), actor("copilot-pull-request-reviewer", "Bot")),
+             ("unassigned", [], "No reviewer requested", "2026-12-07T23:32:35Z")),
+        ]
+        for name, pr, want in cases:
+            with self.subTest(name):
+                self.check(name, pr, want)
+
+    def test_threads(self):
+        author, reviewer, bot = actor("ytimocin"), actor("michaelawyu"), actor("copilot-pull-request-reviewer", "Bot")
+        cases = [
+            # (name, pull request, (kind, who, reason, since))
+            ("the author answered every thread",
+             threads(pull(1072), thread(reviewer, author, "2026-12-07T17:00:00Z")),
+             ("reviewer", ["michaelawyu"], "The author answered the open review thread(s)", "2026-12-07T17:00:00Z")),
+            ("only a bot opened a thread",
+             threads(pull(1072), thread(bot, bot, "2026-12-07T17:00:00Z")),
+             ("author", ["ytimocin"], "Review comments from michaelawyu", "2026-12-07T16:00:44Z")),
+            ("every thread is resolved and nothing was pushed",
+             threads(pull(1072), thread(reviewer, reviewer, "2026-12-07T15:55:42Z", resolved=True)),
+             ("reviewer", ["michaelawyu"], "The review threads are resolved", "2026-12-07T16:00:44Z")),
+            ("review comments with no thread and nothing pushed",
+             threads(pull(1072)),
+             ("author", ["ytimocin"], "Review comments from michaelawyu", "2026-12-07T16:00:44Z")),
+            ("a commit made the same second as the review comments",
+             committed(threads(pull(1072)), "2026-12-07T16:00:44Z"),
+             ("author", ["ytimocin"], "Review comments from michaelawyu", "2026-12-07T16:00:44Z")),
+            ("a commit after the review comments",
+             committed(threads(pull(1072)), "2026-12-07T16:00:45Z"),
+             ("reviewer", ["michaelawyu"], "New commits since the last review comments", "2026-12-07T16:00:45Z")),
+            ("an approval after the last reply settles the thread",
+             threads(pull(886), thread(reviewer, actor("weng271190436"), "2026-10-11T00:00:00Z")),
+             ("merge", [], "Approved and green", "2026-10-12T14:30:00Z")),
+            ("a reply after the approval reopens the thread",
+             threads(pull(886), thread(reviewer, actor("weng271190436"), "2026-10-13T00:00:00Z")),
+             ("reviewer", ["michaelawyu"], "The author answered the open review thread(s)", "2026-10-13T00:00:00Z")),
+        ]
+        for name, pr, want in cases:
+            with self.subTest(name):
+                self.check(name, pr, want)
+
+    def test_draft_wins(self):
+        self.check("a draft that is also stacked", pull(953, isDraft=True), ("draft", ["ytimocin"], "Draft", "2026-12-02T21:25:30Z"))
 
 
 class FindBlockersTest(unittest.TestCase):
 
     def test_find_blockers(self):
-        open_prs = RECORDED["pulls"]
         cases = [
-            # (name, pull request, want)
-            ("stacked on another branch", PULLS[951], [950]),
-            ("two pull requests on one base", PULLS[896], [894]),
-            ("the bottom of a stack", PULLS[1072], []),
-            ("names a pull request that is not open", PULLS[824], []),
-            ("targets main", PULLS[1087], []),
-            ("says depends on", pull(1087, body="Depends on #1072 for the API."), [1072]),
-            ("names itself", pull(1087, body="Stacked on #1087"), []),
-            ("mentions without a keyword", pull(1087, body="See #1072 for context."), []),
+            # (name, pull request, open pull requests, want)
+            ("stacked on another branch", PULLS[951], OPEN, [950]),
+            ("two pull requests on one base", PULLS[896], OPEN, [894]),
+            ("the bottom of a stack", PULLS[1072], OPEN, []),
+            ("names a pull request that is not open", PULLS[824], OPEN, []),
+            ("targets main", PULLS[1087], OPEN, []),
+            ("says depends on", pull(1087, body="Depends on #1072 for the API."), OPEN, [1072]),
+            ("names itself", pull(1087, body="Stacked on #1087"), OPEN, []),
+            ("mentions without a keyword", pull(1087, body="See #1072 for context."), OPEN, []),
+            ("targets its own branch", pull(1087, baseRefName=PULLS[1087]["headRefName"]), OPEN, []),
+            ("another pull request's branch is called main", PULLS[1087],
+             OPEN + [pull(824, number=1, headRefName=MAIN)], []),
+            ("the base is a fork's branch of the same name", pull(951, body=""),
+             [pull(950, isCrossRepository=True) if p["number"] == 950 else p for p in OPEN], []),
         ]
-        for name, pr, want in cases:
+        for name, pr, open_prs, want in cases:
             with self.subTest(name):
-                got = build.find_blockers(pr, open_prs, DEFAULT_BRANCH)
+                got = build.find_blockers(pr, open_prs, MAIN)
                 self.assertEqual(got, want, f"find_blockers({name}) = {got}, want {want}")
-
-    def test_fork_branch_is_not_a_stack(self):
-        fork = copy.deepcopy(PULLS[950])
-        fork["isCrossRepository"] = True
-        open_prs = [fork if p["number"] == 950 else p for p in RECORDED["pulls"]]
-        pr = pull(951, body="")
-        got = build.find_blockers(pr, open_prs, DEFAULT_BRANCH)
-        self.assertEqual(got, [], f"find_blockers(base matches a fork branch) = {got}, want []")
 
 
 class SplitChecksTest(unittest.TestCase):
@@ -134,12 +255,29 @@ class SplitChecksTest(unittest.TestCase):
             ("test and link check fail", PULLS[888], ["unit-and-integration-tests"], ["markdown-link-check"]),
             ("only the link check fails", PULLS[930], [], ["markdown-link-check"]),
             ("nothing fails", PULLS[886], [], []),
+            ("cancelled and a status error", checks(pull(886), "FAILURE", [("Lint", "CANCELLED")], [("DCO", "ERROR")]), ["DCO", "Lint"], []),
+            ("failed with nothing listed", checks(pull(886), "FAILURE"), [build.UNLISTED_CHECK], []),
         ]
         for name, pr, blocking, advisory in cases:
             with self.subTest(name):
                 got_blocking, got_advisory, _ = build.split_checks(pr)
                 self.assertEqual((got_blocking, got_advisory), (blocking, advisory),
                                  f"split_checks({name}) = {got_blocking}, {got_advisory}, want {blocking}, {advisory}")
+
+
+class AuthorTest(unittest.TestCase):
+
+    def test_is_bot_author(self):
+        cases = [
+            ("a person", actor("ytimocin"), False),
+            ("a deleted user", None, False),
+            ("dependabot", actor("dependabot", "Bot"), True),
+            ("a bot login", actor("renovate[bot]"), True),
+        ]
+        for name, who, want in cases:
+            with self.subTest(name):
+                got = build.is_bot_author(who)
+                self.assertEqual(got, want, f"is_bot_author({name}) = {got}, want {want}")
 
 
 class SuggestTest(unittest.TestCase):
@@ -157,10 +295,10 @@ class SuggestTest(unittest.TestCase):
             ("the author is left out", {"erin": 9, "alice": 1}, {}, set(), {}, ["alice"]),
             ("non-maintainers are left out", {"zed": 9}, {}, set(), {}, []),
         ]
-        for name, commits, reviews, issue_authors, load, want in cases:
+        for name, commits, reviewed, issue_authors, load, want in cases:
             with self.subTest(name):
                 got = build.suggest("erin", maintainers | {"erin"}, active | {"erin"}, collections.Counter(commits),
-                                    collections.Counter(reviews), issue_authors, collections.Counter(load))
+                                    collections.Counter(reviewed), issue_authors, collections.Counter(load))
                 self.assertEqual(got, want, f"suggest({name}) = {got}, want {want}")
 
 

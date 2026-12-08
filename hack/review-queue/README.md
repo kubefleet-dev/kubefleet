@@ -29,15 +29,23 @@ The first rule that matches wins.
 | It is stacked on another open pull request | That pull request |
 | It has merge conflicts | The author |
 | A check fails | The author |
-| Changes were requested and nothing was pushed since | The author |
-| Changes were requested and new commits came after | The reviewer |
+| Changes were requested and nothing changed since | The author |
+| Changes were requested, then new commits came or the reviewer was asked again | The reviewer |
 | A review thread has a reply from a reviewer last | The author |
 | A review thread has a reply from the author last | The reviewer |
 | It is approved | Any maintainer, to merge |
 | A reviewer is requested by name | That reviewer |
-| A reviewer commented and nothing was pushed since | The author |
 | A reviewer commented and new commits came after | The reviewer |
+| A reviewer commented and all of their threads are resolved | The reviewer |
+| A reviewer commented and nothing else happened | The author |
 | Nobody is requested by name | Nobody, so reviewers are suggested |
+
+A reviewer's approval or change request still counts after they comment
+again. A thread does not count once its reviewer approved after the last reply
+in it.
+
+The time of the last push is the date of the last commit. That is when the
+commit was made, which can be earlier than the push.
 
 A pull request is stacked when it targets another pull request's branch, or
 when its description says "stacked on #N", "depends on #N", "blocked by #N",
@@ -45,7 +53,9 @@ when its description says "stacked on #N", "depends on #N", "blocked by #N",
 
 Some checks fail on most pull requests for reasons the author does not
 control. They are listed as advisory in `build.py` (`ADVISORY_CHECKS`). The
-page shows them but they never hold a pull request back.
+page shows them but they never hold a pull request back. When GitHub reports a
+failure but none of the checks the script reads failed, the page says a check
+failed that is not listed.
 
 ## How reviewers are suggested
 
@@ -75,13 +85,22 @@ The cases are real pull requests recorded on 2026-12-08 in
 every pull request that changes it. The built page is attached to the run as
 the `review-queue-page` artifact.
 
-On weekdays it also rebuilds the page every hour and publishes it to GitHub
-Pages at `/review-queue/`. Publishing stays off until two settings are made:
+The published page is public. It names people next to how long a pull request
+has waited on them, so the maintainers should agree before it is turned on.
+The page asks search engines not to index it.
+
+Publishing stays off, and the scheduled runs do nothing, until two settings are
+made:
 
 1. Settings, Pages, Source: **GitHub Actions**.
 2. Settings, Secrets and variables, Actions, Variables: `REVIEW_QUEUE_PUBLISH`
    set to `true`.
 
+Once on, the page is rebuilt every hour from 06:17 to 20:17 UTC and published
+at `/review-queue/`.
+
 Pages serves one site per repository, so the published site also carries the
 Helm chart repository from the `gh-pages` branch at `/charts/`. That is the
-address `charts/README.md` gives for `helm repo add`.
+address `charts/README.md` gives for `helm repo add`. The workflow also runs
+after every Release run, so a new chart is served within minutes. If the page
+cannot be built, the charts are still published with the last published page.
