@@ -45,9 +45,13 @@ COPY pkg/utils/writefile pkg/utils/writefile
 # cgo-less OpenSSL backend, so the build would pass and the binary would then
 # panic at startup, as the distroless static image has no libcrypto.
 #
-# These images are not FIPS 140 compliant. Running one with GODEBUG=fips140=on
-# or GOFIPS=1 panics on purpose, because no FIPS crypto backend is built in.
-# See https://github.com/microsoft/go/blob/microsoft/main/eng/doc/fips/README.md
+# These images are not FIPS 140 compliant. See
+# https://github.com/microsoft/go/blob/microsoft/main/eng/doc/fips/README.md
+#
+# Running one with GODEBUG=fips140=on or GOFIPS=1 panics at startup with "FIPS
+# mode requested ... but no supported crypto backend is enabled". This is the
+# toolchain's own check (src/crypto/internal/backend/nobackend.go in the
+# Microsoft build of Go 1.26); the README above does not cover this case.
 RUN echo "Building refreshtoken with GOOS=${TARGETOS} GOARCH=${TARGETARCH}" && \
     CGO_ENABLED=0 MS_GO_NOSYSTEMCRYPTO=1 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o refreshtoken .
 
