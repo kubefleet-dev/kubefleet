@@ -13,11 +13,7 @@ name: Review Queue
 
 on:
   schedule:
-    # Every hour, all day, so the page is never more than an hour old in any time zone.
-    # GitHub delays or drops scheduled runs when it is busy, which is worst on the hour
-    # and common on quarter hours. Minute 17 avoids both, and no other workflow here
-    # runs then.
-    - cron: "17 * * * *"
+    - cron: "17 * * * *" # Every hour at minute 17
   workflow_run:
     workflows: [Release]
     types: [completed]
