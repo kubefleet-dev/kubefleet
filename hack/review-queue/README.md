@@ -105,6 +105,10 @@ made:
 Once on, the page is rebuilt every hour at 17 minutes past and published at
 `/review-queue/`.
 
+To turn it off, first set Settings, Pages, Source back to **Deploy from a
+branch** with `gh-pages`, then remove the variable. Removing only the variable
+stops chart updates too, and leaves the last page up.
+
 Pages serves one site per repository, so the published site also carries the
 Helm chart repository from the `gh-pages` branch at `/charts/`. That is the
 address `charts/README.md` gives for `helm repo add`. The workflow also runs

@@ -142,17 +142,25 @@ UNLISTED_CHECK = "a check not listed here"
 def split_checks(pr):
     """Returns (failing checks that block, failing checks that are advisory, rollup state)."""
     rollup = last_commit(pr).get("statusCheckRollup") or {}
-    blocking, advisory = set(), set()
+    blocking, advisory, running = set(), set(), False
     for check in (rollup.get("contexts") or {}).get("nodes", []):
         name = check.get("name") or check.get("context") or ""
         failed = check.get("conclusion") in ("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE") \
             or check.get("state") in ("FAILURE", "ERROR")
         if failed:
             (advisory if name in ADVISORY_CHECKS else blocking).add(name)
-    # The list of checks is capped. When the rollup failed and no listed check did, one past the cap failed.
-    if rollup.get("state") in ("FAILURE", "ERROR") and not blocking and not advisory:
-        blocking.add(UNLISTED_CHECK)
-    return sorted(blocking), sorted(advisory), rollup.get("state")
+        elif name not in ADVISORY_CHECKS and (check.get("state") in ("PENDING", "EXPECTED")
+                                              or (check.get("__typename") == "CheckRun" and check.get("conclusion") is None)):
+            running = True
+    state = rollup.get("state")
+    if state in ("FAILURE", "ERROR") and not blocking:
+        if not advisory:
+            # The list of checks is capped. When the rollup failed and no listed check did, one past the cap failed.
+            blocking.add(UNLISTED_CHECK)
+        elif running:
+            # Only advisory checks failed, so the rollup hides the checks that are still running.
+            state = "PENDING"
+    return sorted(blocking), sorted(advisory), state
 
 
 def find_blockers(pr, open_prs, default_branch="main"):
@@ -193,6 +201,7 @@ def decide(pr, blockers=()):
     latest = human(pr["latestReviews"]["nodes"])
     opinions = human(pr["latestOpinionatedReviews"]["nodes"])
     opinion_of = {r["author"]["login"]: r for r in opinions}
+    latest_at = {r["author"]["login"]: r["submittedAt"] for r in latest}
 
     requested, teams, requested_at = [], [], {}
     for node in pr["reviewRequests"]["nodes"]:
@@ -230,15 +239,18 @@ def decide(pr, blockers=()):
     if failing:
         return verdict("author", [author], "Failing checks: " + ", ".join(failing), pushed)
 
-    # A change request is answered by a new commit, or by asking that reviewer again.
+    # A change request is answered by a new commit, or by asking that reviewer again. The
+    # reviewer answers in turn with any later review, such as a comment.
     blocking = [r for r in opinions if r["state"] == "CHANGES_REQUESTED"]
     if blocking:
+        def answered_at(r):
+            return max(r["submittedAt"], latest_at.get(r["author"]["login"], ""))
         fresh = [r for r in blocking
-                 if pushed <= r["submittedAt"] and requested_at.get(r["author"]["login"], "") <= r["submittedAt"]]
+                 if pushed <= answered_at(r) and requested_at.get(r["author"]["login"], "") <= answered_at(r)]
         if fresh:
             return verdict("author", [author], "Changes requested by " + ", ".join(r["author"]["login"] for r in fresh),
-                           min(r["submittedAt"] for r in fresh))
-        if any(pushed > r["submittedAt"] for r in blocking):
+                           min(answered_at(r) for r in fresh))
+        if any(pushed > answered_at(r) for r in blocking):
             return verdict("reviewer", [r["author"]["login"] for r in blocking], "New commits since changes were requested", pushed)
         return verdict("reviewer", [r["author"]["login"] for r in blocking], "Review requested again after changes were requested",
                        max(requested_at.get(r["author"]["login"], pushed) for r in blocking))
@@ -465,7 +477,7 @@ def build(args):
         paths = item.pop("_paths")
         item["blocks"] = sorted(blocks[item["number"]])
         kept = [p for p in paths if not NOISE.search(p)]
-        item["areas"] = [a for a, _ in collections.Counter("/".join(p.split("/")[:3]) for p in kept).most_common(3)]
+        item["areas"] = [a for a, _ in collections.Counter("/".join(p.split("/")[:3]) for p in kept).most_common()]
         item["touched"], item["suggested"] = [], []
         if item["bot"]:
             continue
@@ -480,7 +492,7 @@ def build(args):
             {"who": w, "login": w in logins, "commits": commits[w], "reviews": reviews[w], "active": w in active}
             for w in sorted(people, key=lambda w: (-(commits[w] + reviews[w]), w))[:6]
         ]
-        if item["kind"] in ("unassigned", "reviewer") and not item["requested"]:
+        if item["kind"] in ("unassigned", "reviewer") and not item["who"]:
             issue_authors = {i["author"] for i in item["issues"]}
             item["suggested"] = suggest(item["author"], maintainers, active, commits, reviews, issue_authors, load)
 

@@ -174,8 +174,8 @@
   @media (max-width: 820px) {
     .cols { grid-template-columns: minmax(0, 1fr) auto 16px; }
     .thead, .c-author { display: none; }
-    .c-state { grid-column: 1; grid-row: 2; margin-top: 6px; }
-    .c-wait { grid-column: 2; grid-row: 1; } .chev { grid-column: 3; grid-row: 1; }
+    .cols .c-state { grid-column: 1; grid-row: 2; margin-top: 6px; }
+    .cols .c-wait { grid-column: 2; grid-row: 1; } .cols .chev { grid-column: 3; grid-row: 1; }
     dl { grid-template-columns: 1fr; gap: 0; } dt { margin-top: 8px; }
     .bar { position: static; }
   }
@@ -310,16 +310,26 @@
     list.forEach(function (p) { if (p.blocks.length || p.blockedBy.length) { var r = rootOf(p); found[r.number] = r; } });
     return Object.keys(found).map(function (n) { return found[n]; }).sort(function (a, b) { return Date.parse(a.createdAt) - Date.parse(b.createdAt); });
   }
-  // Walks a stack from the bottom up. Returns [{p, depth}] in merge order.
+  // Walks a stack from the bottom up. Returns [{p, depth}] in merge order: a pull request
+  // comes only after every pull request in the stack that it waits on.
   function climb(root) {
-    var out = [], seen = {};
+    var inStack = {}, out = [], seen = {};
+    (function reach(p) {
+      if (inStack[p.number]) { return; }
+      inStack[p.number] = true;
+      p.blocks.forEach(function (n) { if (byNumber[n]) { reach(byNumber[n]); } });
+    })(root);
+    var ready = function (p) { return p.blockedBy.every(function (n) { return !inStack[n] || seen[n]; }); };
     (function walk(p, depth) {
       if (seen[p.number]) { return; }
       seen[p.number] = true; out.push({ p: p, depth: depth });
       // A straight chain stays in one column. Only a fork moves its branches to the right.
       var kids = p.blocks.map(function (n) { return byNumber[n]; }).filter(Boolean);
-      kids.forEach(function (c) { walk(c, depth + (kids.length > 1 ? 1 : 0)); });
+      // A pull request that waits on several others is placed after the last of them.
+      kids.forEach(function (c) { if (ready(c)) { walk(c, depth + (kids.length > 1 ? 1 : 0)); } });
     })(root, 0);
+    // A loop never becomes ready. List what is left at the end rather than drop it.
+    Object.keys(inStack).forEach(function (n) { if (!seen[n]) { seen[n] = true; out.push({ p: byNumber[n], depth: 0 }); } });
     return out;
   }
   function stackPath(p) {
@@ -402,7 +412,7 @@
   }
   function card(p) {
     var k = kindOf(p), d = daysSince(p.since), mine = me && involves(p, me, "waiting") && k !== "draft";
-    var areas = p.areas.map(function (a) { return "<code>" + esc(a) + "</code>"; }).join("");
+    var areas = p.areas.slice(0, 3).map(function (a) { return "<code>" + esc(a) + "</code>"; }).join("");
     return '<article class="pr t-' + k + (mine ? " mine" : "") + '" id="pr-' + p.number + '"><div class="main cols">' +
       '<div style="min-width:0"><h2><a href="' + href(p.url) + '" title="' + esc(p.title) + '">' + esc(p.title) + '</a><span class="num">#' + p.number + "</span>" +
         (mine ? '<span class="you">You</span>' : "") + '</h2><div class="next">' + nextStep(p) + "</div></div>" +
@@ -508,7 +518,9 @@
     data.maintainers.forEach(function (l) { people[l] = true; });
     data.pulls.forEach(function (p) {
       if (p.bot) { return; }
-      p.areas.forEach(function (a) { var top = a.split("/").slice(0, 2).join("/"); areas[top] = (areas[top] || 0) + 1; });
+      var tops = {};
+      p.areas.forEach(function (a) { tops[a.split("/").slice(0, 2).join("/")] = true; });
+      Object.keys(tops).forEach(function (t) { areas[t] = (areas[t] || 0) + 1; });
     });
     var isM = function (l) { return maintainers[l.toLowerCase()]; };
     var names = Object.keys(people).sort(function (a, b) { return (isM(b) ? 1 : 0) - (isM(a) ? 1 : 0) || a.toLowerCase().localeCompare(b.toLowerCase()); });
