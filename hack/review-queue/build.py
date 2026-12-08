@@ -327,12 +327,15 @@ def cached(key, fetch):
     """Keeps a fetched value for the rest of the day, so local runs stay fast."""
     path = os.path.join(HERE, ".cache.json")
     today = datetime.date.today().isoformat()
-    cache = json.load(open(path)) if os.path.exists(path) else {}
+    cache = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            cache = json.load(f)
     if cache.get("day") != today:
         cache = {"day": today}
     if key not in cache:
         cache[key] = fetch()
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             json.dump(cache, f)
     return cache[key]
 
@@ -342,11 +345,12 @@ def read_maintainers(checkout):
     logins, names = set(), {}
     path = os.path.join(checkout, "MAINTAINERS.md")
     if os.path.exists(path):
-        for line in open(path, encoding="utf-8"):
-            m = re.search(r"^\|\s*([^|]+?)\s*\|.*github\.com/([A-Za-z0-9-]+)", line)
-            if m:
-                logins.add(m.group(2))
-                names[m.group(1)] = m.group(2)
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                m = re.search(r"^\|\s*([^|]+?)\s*\|.*github\.com/([A-Za-z0-9-]+)", line)
+                if m:
+                    logins.add(m.group(2))
+                    names[m.group(1)] = m.group(2)
     return logins, names
 
 
