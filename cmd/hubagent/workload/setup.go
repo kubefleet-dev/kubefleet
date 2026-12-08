@@ -125,6 +125,7 @@ var (
 		kfplacementv1alpha1.GroupVersion.WithKind(kfplacementv1alpha1.PlacementPolicyKind),
 		kfplacementv1alpha1.GroupVersion.WithKind(kfplacementv1alpha1.ClusterPlacementPolicyKind),
 		kfclusterv1alpha1.GroupVersion.WithKind(kfclusterv1alpha1.ClusterClaimKind),
+		kfclusterv1alpha1.GroupVersion.WithKind(kfclusterv1alpha1.ClusterProviderClassKind),
 		kfplacementv1alpha1.GroupVersion.WithKind(kfplacementv1alpha1.PlacementBindingKind),
 		kfplacementv1alpha1.GroupVersion.WithKind(kfplacementv1alpha1.ClusterPlacementBindingKind),
 		kfplacementv1alpha1.GroupVersion.WithKind(kfplacementv1alpha1.PlacementResourceSnapshotKind),
@@ -384,7 +385,7 @@ func SetupControllers(ctx context.Context, wg *sync.WaitGroup, mgr ctrl.Manager,
 				klog.ErrorS(err, "Unable to add the placement resource snapshot manager")
 				return err
 			}
-			placementPolicies = placementpolicy.NewReconciler(mgr.GetClient(), mgr.GetAPIReader(), snapshots)
+			placementPolicies = placementpolicy.NewReconciler(mgr.GetClient(), mgr.GetAPIReader(), snapshots, mgr.GetEventRecorder("placement-policy-controller"))
 			if err := placementPolicies.SetupWithManagerForPlacementPolicy(mgr); err != nil {
 				klog.ErrorS(err, "Unable to set up the placement policy controller")
 				return err
