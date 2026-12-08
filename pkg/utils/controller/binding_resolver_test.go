@@ -552,6 +552,114 @@ func TestListBindingsFromKey_ClientError(t *testing.T) {
 	}
 }
 
+func TestListBindingsOnCluster(t *testing.T) {
+	const (
+		clusterName      = "cluster-1"
+		otherClusterName = "cluster-2"
+	)
+	crbOnCluster := func(name, cluster string) *placementv1beta1.ClusterResourceBinding {
+		return &placementv1beta1.ClusterResourceBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec:       placementv1beta1.ResourceBindingSpec{TargetCluster: cluster},
+		}
+	}
+	rbOnCluster := func(namespace, name, cluster string) *placementv1beta1.ResourceBinding {
+		return &placementv1beta1.ResourceBinding{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
+			Spec:       placementv1beta1.ResourceBindingSpec{TargetCluster: cluster},
+		}
+	}
+	objects := []client.Object{
+		crbOnCluster(bindingName1, clusterName),
+		crbOnCluster(bindingName2, otherClusterName),
+		crbOnCluster(bindingName3, clusterName),
+		rbOnCluster("ns-1", bindingName1, clusterName),
+		rbOnCluster("ns-1", bindingName2, otherClusterName),
+		rbOnCluster("ns-2", bindingName1, clusterName),
+	}
+
+	tests := []struct {
+		name          string
+		clusterName   string
+		clusterScoped bool
+		wantBindings  []placementv1beta1.BindingObj
+	}{
+		{
+			name:          "cluster-scoped bindings on the cluster",
+			clusterName:   clusterName,
+			clusterScoped: true,
+			wantBindings: []placementv1beta1.BindingObj{
+				crbOnCluster(bindingName1, clusterName),
+				crbOnCluster(bindingName3, clusterName),
+			},
+		},
+		{
+			name:          "namespaced bindings on the cluster, from all namespaces",
+			clusterName:   clusterName,
+			clusterScoped: false,
+			wantBindings: []placementv1beta1.BindingObj{
+				rbOnCluster("ns-1", bindingName1, clusterName),
+				rbOnCluster("ns-2", bindingName1, clusterName),
+			},
+		},
+		{
+			name:          "no cluster-scoped binding on the cluster",
+			clusterName:   "cluster-3",
+			clusterScoped: true,
+			wantBindings:  nil,
+		},
+		{
+			name:          "no namespaced binding on the cluster",
+			clusterName:   "cluster-3",
+			clusterScoped: false,
+			wantBindings:  nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			if err := placementv1beta1.AddToScheme(scheme); err != nil {
+				t.Fatalf("AddToScheme() = %v, want no error", err)
+			}
+			fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
+
+			gotBindings, err := ListBindingsOnCluster(context.Background(), fakeClient, tt.clusterName, tt.clusterScoped)
+			if err != nil {
+				t.Fatalf("ListBindingsOnCluster() = %v, want no error", err)
+			}
+			if diff := cmp.Diff(gotBindings, tt.wantBindings,
+				cmpopts.IgnoreFields(metav1.ObjectMeta{}, "ResourceVersion"),
+				cmpopts.IgnoreFields(metav1.TypeMeta{}, "Kind", "APIVersion"),
+				cmpopts.SortSlices(func(b1, b2 placementv1beta1.BindingObj) bool {
+					if b1.GetNamespace() != b2.GetNamespace() {
+						return b1.GetNamespace() < b2.GetNamespace()
+					}
+					return b1.GetName() < b2.GetName()
+				})); diff != "" {
+				t.Errorf("ListBindingsOnCluster() bindings mismatch (-got, +want):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestListBindingsOnCluster_ClientError(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := placementv1beta1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	fakeClient := &failingListClient{
+		Client: fake.NewClientBuilder().WithScheme(scheme).Build(),
+	}
+
+	for _, clusterScoped := range []bool{true, false} {
+		// A cached List should not fail, so the error is categorized as an unexpected behavior.
+		if _, err := ListBindingsOnCluster(context.Background(), fakeClient, "cluster-1", clusterScoped); !errors.Is(err, ErrUnexpectedBehavior) {
+			t.Errorf("ListBindingsOnCluster(clusterScoped=%t) = %v, want error %v", clusterScoped, err, ErrUnexpectedBehavior)
+		}
+	}
+}
+
 func TestFetchBindingFromKey(t *testing.T) {
 	ctx := context.Background()
 

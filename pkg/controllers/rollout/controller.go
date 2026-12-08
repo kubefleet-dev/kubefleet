@@ -33,12 +33,15 @@ import (
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
 	runtime "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrl "sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	bindingutils "github.com/kubefleet-dev/kubefleet/pkg/utils/binding"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/condition"
@@ -730,6 +733,10 @@ func (r *Reconciler) SetupWithManagerForClusterResourcePlacement(mgr runtime.Man
 		// controller also watches ClusterResourcePlacement objects,
 		// so that it can push apply strategy updates to all bindings right away.
 		Watches(&placementv1beta1.ClusterResourcePlacement{}, placementHandlerFuncs()).
+		// The override rules select member clusters by their labels, so a label change can change
+		// the overrides of the bindings on that cluster. Heartbeats are status only updates and
+		// are filtered out by the predicate.
+		Watches(&clusterv1beta1.MemberCluster{}, r.memberClusterHandlerFuncs(true), builder.WithPredicates(predicate.LabelChangedPredicate{})).
 		Complete(r)
 }
 
@@ -750,6 +757,10 @@ func (r *Reconciler) SetupWithManagerForResourcePlacement(mgr runtime.Manager) e
 		// controller also watches ResourcePlacement objects,
 		// so that it can push apply strategy updates to all bindings right away.
 		Watches(&placementv1beta1.ResourcePlacement{}, placementHandlerFuncs()).
+		// The override rules select member clusters by their labels, so a label change can change
+		// the overrides of the bindings on that cluster. Heartbeats are status only updates and
+		// are filtered out by the predicate.
+		Watches(&clusterv1beta1.MemberCluster{}, r.memberClusterHandlerFuncs(false), builder.WithPredicates(predicate.LabelChangedPredicate{})).
 		Complete(r)
 }
 
@@ -821,6 +832,128 @@ func placementHandlerFuncs() handler.Funcs {
 			handlePlacement(e.ObjectNew, e.ObjectOld, q)
 		},
 	}
+}
+
+// memberClusterHandlerFuncs returns the handler functions for member cluster events.
+func (r *Reconciler) memberClusterHandlerFuncs(enqueueCRP bool) handler.Funcs {
+	return handler.Funcs{
+		// Ignore all Create, Delete, and Generic events. No binding is rolled out to a cluster before
+		// it joins, and the scheduler unschedules the bindings of a cluster that has left.
+		UpdateFunc: func(ctx context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			klog.V(2).InfoS("Handling a memberCluster update event", "memberCluster", klog.KObj(e.ObjectNew), "enqueueCRP", enqueueCRP)
+			r.handleMemberClusterUpdated(ctx, e.ObjectOld, e.ObjectNew, q, enqueueCRP)
+		},
+	}
+}
+
+// handleMemberClusterUpdated enqueues the placements whose bindings on the updated member cluster
+// may need a different set of override snapshots.
+//
+// The rollout controller picks the override snapshots of a binding by matching the cluster
+// selectors of the override rules against the labels of the target cluster. A placement is
+// enqueued only if it has a binding on the cluster and the update flips the match result of an
+// override snapshot that applies to the placement, so that label changes that are unrelated to
+// overrides do not trigger any reconciliation.
+func (r *Reconciler) handleMemberClusterUpdated(ctx context.Context, objectOld, objectNew client.Object, q workqueue.TypedRateLimitingInterface[reconcile.Request], enqueueCRP bool) {
+	oldCluster, oldOk := objectOld.(*clusterv1beta1.MemberCluster)
+	newCluster, newOk := objectNew.(*clusterv1beta1.MemberCluster)
+	if !oldOk || !newOk {
+		klog.ErrorS(controller.NewUnexpectedBehaviorError(fmt.Errorf("non MemberCluster type resource: old %+v, new %+v", objectOld, objectNew)),
+			"Rollout controller received invalid MemberCluster event")
+		return
+	}
+	clusterRef := klog.KObj(newCluster)
+
+	affectsAllPlacements, affectedPlacements, err := r.findPlacementsWithOverridesAffected(ctx, oldCluster, newCluster)
+	if err != nil {
+		klog.ErrorS(err, "Failed to find the placements whose overrides are affected by the memberCluster update; the placements are not enqueued", "memberCluster", clusterRef)
+		return
+	}
+	if !affectsAllPlacements && len(affectedPlacements) == 0 {
+		klog.V(2).InfoS("The memberCluster update does not change the matching overrides, no need to notify rollout controller", "memberCluster", clusterRef)
+		return
+	}
+
+	bindings, err := controller.ListBindingsOnCluster(ctx, r.Client, newCluster.Name, enqueueCRP)
+	if err != nil {
+		klog.ErrorS(err, "Failed to list the bindings on the updated memberCluster; the placements are not enqueued", "memberCluster", clusterRef, "enqueueCRP", enqueueCRP)
+		return
+	}
+	for _, binding := range bindings {
+		placementName := binding.GetLabels()[placementv1beta1.PlacementTrackingLabel]
+		if len(placementName) == 0 {
+			// should never happen
+			klog.ErrorS(controller.NewUnexpectedBehaviorError(fmt.Errorf("cannot find PlacementTrackingLabel label value")),
+				"Invalid binding", "binding", klog.KObj(binding))
+			continue
+		}
+		placementKey := types.NamespacedName{Name: placementName, Namespace: binding.GetNamespace()}
+		if !affectsAllPlacements && !affectedPlacements[placementKey] {
+			continue
+		}
+		klog.V(2).InfoS("The overrides matching the memberCluster have changed, need to notify rollout controller", "memberCluster", clusterRef, "placement", placementKey, "binding", klog.KObj(binding))
+		// The work queue deduplicates the requests if a placement has more than one binding on the cluster.
+		q.Add(reconcile.Request{NamespacedName: placementKey})
+	}
+}
+
+// findPlacementsWithOverridesAffected returns the placements referred to by the latest override
+// snapshots that match the old and the new member cluster differently. The returned bool is true
+// if one of those override snapshots does not refer to a placement, as it then applies to all of them.
+func (r *Reconciler) findPlacementsWithOverridesAffected(ctx context.Context, oldCluster, newCluster *clusterv1beta1.MemberCluster) (bool, map[types.NamespacedName]bool, error) {
+	listOptions := []client.ListOption{
+		client.MatchingLabels{placementv1beta1.IsLatestSnapshotLabel: strconv.FormatBool(true)},
+	}
+	croList := &placementv1beta1.ClusterResourceOverrideSnapshotList{}
+	if err := r.Client.List(ctx, croList, listOptions...); err != nil {
+		return false, nil, controller.NewAPIServerError(true, err)
+	}
+	roList := &placementv1beta1.ResourceOverrideSnapshotList{}
+	if err := r.Client.List(ctx, roList, listOptions...); err != nil {
+		return false, nil, controller.NewAPIServerError(true, err)
+	}
+
+	affectedPlacements := make(map[types.NamespacedName]bool)
+	for i := range croList.Items {
+		overrideSpec := &croList.Items[i].Spec.OverrideSpec
+		if !isOverrideMatchChanged(oldCluster, newCluster, overrideSpec.Policy) {
+			continue
+		}
+		if overrideSpec.Placement == nil {
+			return true, nil, nil
+		}
+		affectedPlacements[types.NamespacedName{Name: overrideSpec.Placement.Name}] = true
+	}
+	for i := range roList.Items {
+		overrideSpec := &roList.Items[i].Spec.OverrideSpec
+		if !isOverrideMatchChanged(oldCluster, newCluster, overrideSpec.Policy) {
+			continue
+		}
+		if overrideSpec.Placement == nil {
+			return true, nil, nil
+		}
+		placementKey := types.NamespacedName{Name: overrideSpec.Placement.Name}
+		if overrideSpec.Placement.Scope == placementv1beta1.NamespaceScoped {
+			placementKey.Namespace = roList.Items[i].Namespace
+		}
+		affectedPlacements[placementKey] = true
+	}
+	return false, affectedPlacements, nil
+}
+
+// isOverrideMatchChanged returns true if the override policy matches the old and the new member
+// cluster differently. It uses the same check as the rollout controller does when it picks the
+// override snapshots of a binding. A policy that cannot be evaluated is reported as changed, so
+// that the reconciliation surfaces the error.
+//
+// TODO: a label change that keeps the cluster matched by the override, but by a different rule
+// (or that changes the value of a member cluster label variable used in a patch), is not detected
+// here. The override snapshots of the binding stay the same in that case, so the work generator
+// would not regenerate the Work even if the placement were enqueued.
+func isOverrideMatchChanged(oldCluster, newCluster *clusterv1beta1.MemberCluster, policy *placementv1beta1.OverridePolicy) bool {
+	oldMatched, oldErr := overrider.IsClusterMatchedByPolicy(oldCluster, policy)
+	newMatched, newErr := overrider.IsClusterMatchedByPolicy(newCluster, policy)
+	return oldErr != nil || newErr != nil || oldMatched != newMatched
 }
 
 // handleClusterResourceOverrideSnapshot parse the clusterResourceOverrideSnapshot label and enqueue the CRP name associated

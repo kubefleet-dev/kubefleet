@@ -47,6 +47,10 @@ const (
 	consistentInterval     = time.Second * 5
 	customBindingFinalizer = "custom-binding-finalizer"
 	testNamespace          = "app" // to align with the test resources in rollout/manifests
+
+	// The label that the override rules of the label change tests use to select member clusters.
+	overrideClusterLabelKey   = "tier"
+	overrideClusterLabelValue = "backend"
 )
 
 var (
@@ -393,6 +397,67 @@ var _ = Describe("Test the rollout Controller", func() {
 			}
 			Expect(k8sClient.Delete(ctx, memberCluster)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
 		}
+	})
+
+	It("should re-evaluate clusterResourceOverrideSnapshots and resourceOverrideSnapshots when the member cluster labels change", func() {
+		// Create a CRP.
+		targetClusterCount := int32(2)
+		rolloutCRP = clusterResourcePlacementForTest(
+			testCRPName,
+			createPlacementPolicyForTest(placementv1beta1.PickNPlacementType, targetClusterCount),
+			createPlacementRolloutStrategyForTest(placementv1beta1.RollingUpdateRolloutStrategyType, generateDefaultRollingUpdateConfig(), nil))
+		Expect(k8sClient.Create(ctx, rolloutCRP)).Should(Succeed(), "Failed to create CRP")
+
+		// Create a master cluster resource snapshot.
+		resourceSnapshot := generateClusterResourceSnapshot(rolloutCRP.Name, 0, true)
+		Expect(k8sClient.Create(ctx, resourceSnapshot)).Should(Succeed(), "Failed to create cluster resource snapshot")
+		resourceSnapshots = append(resourceSnapshots, resourceSnapshot)
+
+		// Create the bindings and the member clusters; only the first member cluster matches the overrides.
+		clusters := make([]string, targetClusterCount)
+		for i := 0; i < int(targetClusterCount); i++ {
+			clusters[i] = "cluster-" + utils.RandStr()
+			binding := generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, resourceSnapshot.Name, clusters[i])
+			Expect(k8sClient.Create(ctx, binding)).Should(Succeed(), "Failed to create cluster resource binding")
+			bindings = append(bindings, binding)
+
+			memberCluster := generateMemberCluster(i, clusters[i])
+			if i == 0 {
+				memberCluster.Labels[overrideClusterLabelKey] = overrideClusterLabelValue
+			}
+			Expect(k8sClient.Create(ctx, memberCluster)).Should(Succeed(), "Failed to create member cluster")
+		}
+		DeferCleanup(deleteMemberClusters, clusters)
+
+		// Verify that all the bindings are rolled out initially.
+		verifyBindingsRolledOut(controller.ConvertCRBArrayToBindingObjs(bindings), resourceSnapshot, timeout)
+
+		// Mark the bindings to be available.
+		for _, binding := range bindings {
+			markBindingAvailable(binding, true)
+		}
+
+		// Create a clusterResourceOverrideSnapshot and a resourceOverrideSnapshot that select clusters by label.
+		clusterResourceOverrideSnapshot := generateClusterResourceOverrideSnapshot("cro"+utils.RandStr(), testCRPName)
+		clusterResourceOverrideSnapshot.Spec.OverrideSpec.Policy.OverrideRules[0].ClusterSelector = overrideClusterSelectorForTest()
+		Expect(k8sClient.Create(ctx, clusterResourceOverrideSnapshot)).Should(Succeed(), "Failed to create cluster resource override snapshot")
+		DeferCleanup(func() {
+			Expect(k8sClient.Delete(ctx, clusterResourceOverrideSnapshot)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
+		})
+		// Let the binding become available again before the next override, or the rollout strategy blocks its update.
+		waitUntilRolloutCompleted(controller.ConvertCRBArrayToBindingObjs(bindings[:1]), []string{clusterResourceOverrideSnapshot.Name}, nil)
+		resourceOverrideSnapshot := generateResourceOverrideSnapshot("ro"+utils.RandStr(), testCRPName, placementv1beta1.ClusterScoped)
+		resourceOverrideSnapshot.Spec.OverrideSpec.Policy.OverrideRules[0].ClusterSelector = overrideClusterSelectorForTest()
+		Expect(k8sClient.Create(ctx, resourceOverrideSnapshot)).Should(Succeed(), "Failed to create resource override snapshot")
+		DeferCleanup(func() {
+			Expect(k8sClient.Delete(ctx, resourceOverrideSnapshot)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
+		})
+
+		verifyOverridesReevaluatedOnMemberClusterLabelChange(
+			controller.ConvertCRBArrayToBindingObjs(bindings), clusters,
+			[]string{clusterResourceOverrideSnapshot.Name},
+			[]placementv1beta1.NamespacedName{{Name: resourceOverrideSnapshot.Name, Namespace: resourceOverrideSnapshot.Namespace}},
+		)
 	})
 
 	It("Should rollout all the selected bindings when the rollout strategy is not set", func() {
@@ -1622,6 +1687,58 @@ var _ = Describe("Test the rollout Controller for ResourcePlacement", func() {
 			Expect(k8sClient.Delete(ctx, memberCluster)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
 		}
 	})
+
+	It("should re-evaluate resourceOverrideSnapshots when the member cluster labels change", func() {
+		// Create a RP.
+		targetClusterCount := int32(2)
+		rolloutRP = resourcePlacementForTest(
+			testNamespace, testRPName,
+			createPlacementPolicyForTest(placementv1beta1.PickNPlacementType, targetClusterCount),
+			createPlacementRolloutStrategyForTest(placementv1beta1.RollingUpdateRolloutStrategyType, generateDefaultRollingUpdateConfig(), nil))
+		Expect(k8sClient.Create(ctx, rolloutRP)).Should(Succeed(), "Failed to create RP")
+
+		// Create a master resource snapshot.
+		resourceSnapshot := generateResourceSnapshot(rolloutRP.Namespace, rolloutRP.Name, 0, true)
+		Expect(k8sClient.Create(ctx, resourceSnapshot)).Should(Succeed(), "Failed to create resource snapshot")
+		resourceSnapshots = append(resourceSnapshots, resourceSnapshot)
+
+		// Create the bindings and the member clusters; only the first member cluster matches the override.
+		clusters := make([]string, targetClusterCount)
+		for i := 0; i < int(targetClusterCount); i++ {
+			clusters[i] = "cluster-" + utils.RandStr()
+			binding := generateResourceBinding(placementv1beta1.BindingStateScheduled, resourceSnapshot.Name, clusters[i], testNamespace)
+			Expect(k8sClient.Create(ctx, binding)).Should(Succeed(), "Failed to create resource binding")
+			bindings = append(bindings, binding)
+
+			memberCluster := generateMemberCluster(i, clusters[i])
+			if i == 0 {
+				memberCluster.Labels[overrideClusterLabelKey] = overrideClusterLabelValue
+			}
+			Expect(k8sClient.Create(ctx, memberCluster)).Should(Succeed(), "Failed to create member cluster")
+		}
+		DeferCleanup(deleteMemberClusters, clusters)
+
+		// Verify that all the bindings are rolled out initially.
+		verifyBindingsRolledOut(controller.ConvertRBArrayToBindingObjs(bindings), resourceSnapshot, timeout)
+
+		// Mark the bindings to be available.
+		for _, binding := range bindings {
+			markBindingAvailable(binding, true)
+		}
+
+		// Create a resourceOverrideSnapshot that selects clusters by label.
+		resourceOverrideSnapshot := generateResourceOverrideSnapshot("ro"+utils.RandStr(), testRPName, placementv1beta1.NamespaceScoped)
+		resourceOverrideSnapshot.Spec.OverrideSpec.Policy.OverrideRules[0].ClusterSelector = overrideClusterSelectorForTest()
+		Expect(k8sClient.Create(ctx, resourceOverrideSnapshot)).Should(Succeed(), "Failed to create resource override snapshot")
+		DeferCleanup(func() {
+			Expect(k8sClient.Delete(ctx, resourceOverrideSnapshot)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
+		})
+
+		verifyOverridesReevaluatedOnMemberClusterLabelChange(
+			controller.ConvertRBArrayToBindingObjs(bindings), clusters, nil,
+			[]placementv1beta1.NamespacedName{{Name: resourceOverrideSnapshot.Name, Namespace: resourceOverrideSnapshot.Namespace}},
+		)
+	})
 })
 
 func resourcePlacementForTest(namespace, rpName string, policy *placementv1beta1.PlacementPolicy, strategy placementv1beta1.RolloutStrategy) *placementv1beta1.ResourcePlacement {
@@ -1941,6 +2058,89 @@ func generateMemberCluster(idx int, clusterName string) *clusterv1beta1.MemberCl
 			},
 			HeartbeatPeriodSeconds: 60,
 		},
+	}
+}
+
+// overrideClusterSelectorForTest returns a cluster selector that matches the member clusters
+// carrying the override test label.
+func overrideClusterSelectorForTest() *placementv1beta1.ClusterSelector {
+	return &placementv1beta1.ClusterSelector{
+		ClusterSelectorTerms: []placementv1beta1.ClusterSelectorTerm{
+			{
+				LabelSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{overrideClusterLabelKey: overrideClusterLabelValue},
+				},
+			},
+		},
+	}
+}
+
+// verifyOverridesReevaluatedOnMemberClusterLabelChange verifies that the rollout controller follows
+// member cluster label changes when it picks the override snapshots of a binding. It expects two
+// bindings, of which only the first one targets a member cluster that matches the overrides.
+func verifyOverridesReevaluatedOnMemberClusterLabelChange(
+	bindings []placementv1beta1.BindingObj,
+	clusters []string,
+	wantClusterResourceOverrideSnapshots []string,
+	wantResourceOverrideSnapshots []placementv1beta1.NamespacedName,
+) {
+	Expect(bindings).Should(HaveLen(2), "The test needs exactly two bindings")
+	Expect(clusters).Should(HaveLen(2), "The test needs exactly two member clusters")
+	bindingsHaveOverridesActual := func(wantOverridden ...bool) func() error {
+		return func() error {
+			for i, binding := range bindings {
+				var wantCROs []string
+				var wantROs []placementv1beta1.NamespacedName
+				if wantOverridden[i] {
+					wantCROs, wantROs = wantClusterResourceOverrideSnapshots, wantResourceOverrideSnapshots
+				}
+				bindingKey := types.NamespacedName{Name: binding.GetName(), Namespace: binding.GetNamespace()}
+				if _, err := checkIfBindingUpdatedWithOverrides(bindingKey, wantCROs, wantROs); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+
+	By("Verifying that only the binding of the matching member cluster picks up the overrides")
+	waitUntilRolloutCompleted(bindings[:1], wantClusterResourceOverrideSnapshots, wantResourceOverrideSnapshots)
+
+	By("Removing the label from the first member cluster")
+	updateMemberClusterLabel(clusters[0], overrideClusterLabelKey, "")
+	waitUntilRolloutCompleted(bindings[:1], nil, nil)
+	Consistently(bindingsHaveOverridesActual(false, false), 3*time.Second, interval).Should(Succeed(), "No binding should have overrides after the label is removed")
+
+	By("Adding the label to the second member cluster")
+	updateMemberClusterLabel(clusters[1], overrideClusterLabelKey, overrideClusterLabelValue)
+	waitUntilRolloutCompleted(bindings[1:], wantClusterResourceOverrideSnapshots, wantResourceOverrideSnapshots)
+	Eventually(bindingsHaveOverridesActual(false, true), timeout, interval).Should(Succeed(), "Only the binding of the newly labeled member cluster should have overrides")
+}
+
+// updateMemberClusterLabel sets the label on the member cluster, or removes it if the value is empty.
+func updateMemberClusterLabel(clusterName, key, value string) {
+	Eventually(func() error {
+		memberCluster := &clusterv1beta1.MemberCluster{}
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: clusterName}, memberCluster); err != nil {
+			return err
+		}
+		if value == "" {
+			delete(memberCluster.Labels, key)
+		} else {
+			memberCluster.Labels[key] = value
+		}
+		return k8sClient.Update(ctx, memberCluster)
+	}, timeout, interval).Should(Succeed(), "Failed to update the labels of member cluster %s", clusterName)
+}
+
+func deleteMemberClusters(clusters []string) {
+	for _, cluster := range clusters {
+		memberCluster := &clusterv1beta1.MemberCluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: cluster,
+			},
+		}
+		Expect(k8sClient.Delete(ctx, memberCluster)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
 	}
 }
 
