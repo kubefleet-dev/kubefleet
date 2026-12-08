@@ -5785,7 +5785,7 @@ func TestCrossReferenceClustersWithTargetNames(t *testing.T) {
 				},
 				{
 					cluster: &current[3],
-					reason:  "cluster has left the fleet",
+					reason:  "cluster is leaving the fleet",
 				},
 			},
 			wantNotFound: []string{},

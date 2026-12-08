@@ -45,11 +45,18 @@ import (
 //   - deleting bindings, i.e., bindings that have a deletionTimeStamp on them.
 //
 // Note that a cluster that is leaving the fleet (its member cluster object has a deletionTimestamp
-// but is not gone yet) keeps its bindings; they are classified by their state and policy snapshot
-// like those of any other cluster. This matches the member cluster watcher, which does not ask
-// the scheduler to act on a cluster until it has left; unscheduling a binding earlier would race
-// with the cluster's leave process and could remove the placed resources from the cluster. The
-// leaving cluster is still ineligible for new bindings (see the cluster eligibility checker).
+// but is not gone yet) is not considered as having left; its bindings are classified by their
+// state and policy snapshot like those of any other cluster. This matches the member cluster
+// watcher, which does not ask the scheduler to act on a cluster until it has left; marking a
+// binding as dangling earlier would race with the cluster's leave process and could remove the
+// placed resources from the cluster.
+//
+// The leaving cluster is still ineligible for scheduling (see the cluster eligibility checker):
+//   - it receives no new bindings;
+//   - its obsolete bindings, i.e., those of an older scheduling policy snapshot, are still
+//     unscheduled, as they are for any other ineligible cluster;
+//   - for a placement of the PickFixed type, the policy snapshot status reports it as an
+//     ineligible target, even though its up-to-date binding is kept.
 func classifyBindings(policy placementv1beta1.PolicySnapshotObj, bindings []placementv1beta1.BindingObj, clusters []clusterv1beta1.MemberCluster) (bound, scheduled, obsolete, unscheduled, dangling, deleting []placementv1beta1.BindingObj) {
 	// Pre-allocate arrays.
 	bound = make([]placementv1beta1.BindingObj, 0, len(bindings))
