@@ -102,8 +102,8 @@ made:
 2. Settings, Secrets and variables, Actions, Variables: `REVIEW_QUEUE_PUBLISH`
    set to `true`.
 
-Once on, the page is rebuilt every hour from 06:17 to 20:17 UTC and published
-at `/review-queue/`.
+Once on, the page is rebuilt every hour at 17 minutes past and published at
+`/review-queue/`.
 
 Pages serves one site per repository, so the published site also carries the
 Helm chart repository from the `gh-pages` branch at `/charts/`. That is the

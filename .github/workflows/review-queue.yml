@@ -7,13 +7,17 @@ name: Review Queue
 #
 # Once publishing is on, it publishes the page to GitHub Pages at /review-queue/,
 # together with the Helm chart repository from the gh-pages branch at /charts/.
-# It runs every hour during the day, and again after every Release run so a new
+# It runs every hour, and again after every Release run so a new
 # chart is served within minutes. Publishing is off until the repository
 # variable REVIEW_QUEUE_PUBLISH is "true" and Pages deploys from GitHub Actions.
 
 on:
   schedule:
-    - cron: "17 6-20 * * *" # Hourly from 06:17 to 20:17 UTC
+    # Every hour, all day, so the page is never more than an hour old in any time zone.
+    # GitHub delays or drops scheduled runs when it is busy, which is worst on the hour
+    # and common on quarter hours. Minute 17 avoids both, and no other workflow here
+    # runs then.
+    - cron: "17 * * * *"
   workflow_run:
     workflows: [Release]
     types: [completed]
