@@ -409,7 +409,7 @@
       '<div class="c-author">' + user(p.author) + "</div>" +
       '<div class="c-state"><span class="pill" title="' + esc(pillText(p)) + '">' + esc(pillText(p)) + "</span></div>" +
       '<div class="c-wait"><span class="waited ' + (d >= 14 ? "w2" : d >= 7 ? "w1" : "") + '" title="In this state since ' + esc(p.since) + '">' + ago(p.since) + "</span></div>" +
-      '<button class="chev" type="button" aria-expanded="false" aria-label="Details for #' + p.number + '">▶</button></div>' +
+      '<button class="chev" type="button" aria-expanded="' + state.expand + '" aria-label="Details for #' + p.number + '">▶</button></div>' +
       "<dl><dt>Opened</dt><dd>" + ago(p.createdAt) + " ago by " + user(p.author) + ' <span class="muted">· +' + p.additions + " −" + p.deletions + " in " + p.files +
         " file" + (p.files === 1 ? "" : "s") + (p.base !== "main" ? " · into " + esc(p.base) : "") + "</span></dd>" +
       (p.blocks.length || p.blockedBy.length ? "<dt>Stack</dt><dd>" + stackPath(p) + "</dd>" : "") +
@@ -430,7 +430,10 @@
     if (rows.length <= 4) { return rows.join(""); }
     return rows.slice(0, 3).join("") + '<details class="rest"><summary>Show ' + (rows.length - 3) + " more</summary>" + rows.slice(3).join("") + "</details>";
   }
+  var mineFor = null;
   function drawMine() {
+    if (mineFor === me) { return; }
+    mineFor = me;
     var box = $("mine");
     if (!me) {
       box.innerHTML = '<div class="mine-panel ask">Pick your name under <b>You are</b> at the top right. The page then shows what is waiting on you first, and remembers the choice on this computer.</div>';
@@ -547,7 +550,7 @@
     drawRest(list);
   }
   function syncControls() {
-    if (document.activeElement !== $("q")) { $("q").value = state.q; }
+    if (!typing) { $("q").value = state.q; }
     $("person").value = state.person; $("role").value = state.role; $("area").value = state.area; $("sort").value = state.sort;
     $("role").hidden = !state.person;
     document.querySelectorAll(".tog[data-t]").forEach(function (b) { b.setAttribute("aria-pressed", String(!!state[b.dataset.t])); });
@@ -611,10 +614,13 @@
     state = Object.assign({}, DEFAULTS, { sort: state.sort, expand: state.expand });
     new URLSearchParams(b.dataset.view).forEach(function (v, k) { state[k] = v; });
     draw(); $("bar").scrollIntoView({ block: "start" });
+    var tab = document.querySelector('#tiles [data-kind="' + state.kind + '"]'); if (tab) { tab.focus({ preventScroll: true }); }
   });
 
   $("tiles").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) { set("kind", b.dataset.kind); } });
-  $("q").addEventListener("input", function () { set("q", $("q").value); });
+  // While typing, the box keeps exactly what was typed. Every other change rewrites it.
+  var typing = false;
+  $("q").addEventListener("input", function () { typing = true; set("q", $("q").value); typing = false; });
   ["person", "role", "area", "sort"].forEach(function (id) { $(id).addEventListener("change", function () { set(id, $(id).value); }); });
   document.querySelectorAll(".tog[data-t]").forEach(function (b) { b.addEventListener("click", function () { set(b.dataset.t, !state[b.dataset.t]); }); });
   $("clear").addEventListener("click", function () { var keep = { sort: state.sort, expand: state.expand }; state = Object.assign({}, DEFAULTS, keep); $("more").hidden = true; draw(); });
@@ -636,7 +642,7 @@
     if (e.target.closest("a") || !e.target.closest(".main")) { return; }
     var a = e.target.closest(".pr"); if (!a) { return; }
     a.classList.toggle("open");
-    var b = a.querySelector(".chev"); if (b) { b.setAttribute("aria-expanded", String(a.classList.contains("open"))); }
+    var b = a.querySelector(".chev"); if (b) { b.setAttribute("aria-expanded", String(state.expand || a.classList.contains("open"))); }
   });
   document.addEventListener("keydown", function (e) {
     if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); $("q").focus(); $("q").select(); }

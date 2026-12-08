@@ -245,7 +245,7 @@ def decide(pr, blockers=()):
 
     approved_at = {login: r["submittedAt"] for login, r in opinion_of.items() if r["state"] == "APPROVED"}
     owed_by_author, owed_by_reviewer = [], []
-    threads_of, open_threads_of = collections.Counter(), collections.Counter()
+    threads_of = collections.Counter()
     for thread in pr["reviewThreads"]["nodes"]:
         if not thread["opener"]["nodes"] or not thread["latest"]["nodes"]:
             continue
@@ -255,20 +255,21 @@ def decide(pr, blockers=()):
         threads_of[opener["author"]["login"]] += 1
         if thread["isResolved"] or thread["isOutdated"]:
             continue
-        # An approval given after the last reply settles that reviewer's thread.
-        if approved_at.get(opener["author"]["login"], "") > last["createdAt"]:
+        opened_by, last_by = opener["author"]["login"], login_of(last["author"])
+        # The opener's approval after the last reply settles the thread, unless someone
+        # else asked the last question in it.
+        if last_by in (author, opened_by) and approved_at.get(opened_by, "") > last["createdAt"]:
             continue
-        open_threads_of[opener["author"]["login"]] += 1
-        if login_of(last["author"]) == author:
-            owed_by_reviewer.append((opener["author"]["login"], last["createdAt"]))
+        if last_by == author:
+            if opened_by != author:
+                owed_by_reviewer.append((opened_by, last["createdAt"]))
         else:
-            owed_by_author.append((login_of(last["author"]), last["createdAt"]))
+            owed_by_author.append((last_by, last["createdAt"]))
     if owed_by_author:
         return verdict("author", [author], f"{len(owed_by_author)} open review thread(s) need an answer",
                        min(t for _, t in owed_by_author))
-    reviewers_owing = [w for w, _ in owed_by_reviewer if w != author]
-    if reviewers_owing:
-        return verdict("reviewer", reviewers_owing, "The author answered the open review thread(s)",
+    if owed_by_reviewer:
+        return verdict("reviewer", [w for w, _ in owed_by_reviewer], "The author answered the open review thread(s)",
                        min(t for _, t in owed_by_reviewer))
 
     approvals = [r for r in opinions if r["state"] == "APPROVED"]
@@ -288,10 +289,13 @@ def decide(pr, blockers=()):
         names = sorted({r["author"]["login"] for r in commented})
         if pushed > newest:
             return verdict("reviewer", names, "New commits since the last review comments", pushed)
-        settled = [n for n in names if threads_of[n] and not open_threads_of[n]]
-        if settled:
-            return verdict("reviewer", settled, "The review threads are resolved", newest)
-        return verdict("author", [author], "Review comments from " + ", ".join(names), newest)
+        # Every open thread was handled above, so a reviewer with threads has had them all resolved.
+        # A reviewer with no thread left comments the author still has to act on.
+        unsettled = [r for r in commented if not threads_of[r["author"]["login"]]]
+        if not unsettled:
+            return verdict("reviewer", names, "The review threads are resolved", newest)
+        return verdict("author", [author], "Review comments from " + ", ".join(sorted({r["author"]["login"] for r in unsettled})),
+                       max(r["submittedAt"] for r in unsettled))
     if approvals:
         return verdict("reviewer", [], "Needs more approvals", max(r["submittedAt"] for r in approvals))
 

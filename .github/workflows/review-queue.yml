@@ -84,14 +84,15 @@ jobs:
         with:
           name: review-queue-page
           path: _site/review-queue
-          retention-days: 7
+          # Reviewers open it from a pull request. A publishing run only hands it to the next job.
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 1 }}
 
   # The charts are published even when the page could not be built, so a failing
   # test or a GitHub API error never holds back a release's charts.
   site:
     name: Assemble the site
     needs: queue
-    if: always() && github.event_name != 'pull_request' && vars.REVIEW_QUEUE_PUBLISH == 'true' && github.repository == 'kubefleet-dev/kubefleet'
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && vars.REVIEW_QUEUE_PUBLISH == 'true' && github.repository == 'kubefleet-dev/kubefleet' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -144,7 +145,7 @@ jobs:
   publish:
     name: Publish
     needs: site
-    if: always() && needs.site.result == 'success'
+    if: ${{ !cancelled() && needs.site.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

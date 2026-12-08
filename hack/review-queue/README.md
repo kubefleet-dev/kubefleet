@@ -41,8 +41,10 @@ The first rule that matches wins.
 | Nobody is requested by name | Nobody, so reviewers are suggested |
 
 A reviewer's approval or change request still counts after they comment
-again. A thread does not count once its reviewer approved after the last reply
-in it.
+again. A thread does not count once the reviewer who opened it approved after
+the last reply, unless another reviewer wrote that reply. When some reviewers
+had their threads resolved and others left comments with no thread, the author
+is next.
 
 The time of the last push is the date of the last commit. That is when the
 commit was made, which can be earlier than the push.
