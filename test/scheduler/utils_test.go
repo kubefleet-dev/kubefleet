@@ -36,6 +36,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
@@ -284,6 +285,41 @@ func markClusterAsUnhealthy(name string) {
 		},
 	}
 	Expect(hubClient.Status().Update(ctx, &memberCluster)).To(Succeed(), "Failed to update member cluster status")
+}
+
+// markClusterAsLeaving deletes a member cluster after adding a finalizer to it, so that the cluster
+// stays in the leaving state (i.e., has a deletion timestamp) until markClusterAsLeft is called.
+func markClusterAsLeaving(name string) {
+	memberCluster := clusterv1beta1.MemberCluster{}
+	Eventually(func() error {
+		if err := hubClient.Get(ctx, types.NamespacedName{Name: name}, &memberCluster); err != nil {
+			return err
+		}
+		controllerutil.AddFinalizer(&memberCluster, customDeletionBlockerFinalizer)
+		return hubClient.Update(ctx, &memberCluster)
+	}, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to add finalizer to member cluster")
+	Expect(hubClient.Delete(ctx, &memberCluster)).To(Succeed(), "Failed to delete member cluster")
+}
+
+// markClusterAsLeft lets a member cluster leave for good: it removes the finalizer added by
+// markClusterAsLeaving, deletes the cluster if that has not been done yet, and waits until the
+// cluster is gone. It is a no-op if the cluster is gone already.
+func markClusterAsLeft(name string) {
+	Eventually(func() error {
+		memberCluster := clusterv1beta1.MemberCluster{}
+		if err := hubClient.Get(ctx, types.NamespacedName{Name: name}, &memberCluster); err != nil {
+			return client.IgnoreNotFound(err)
+		}
+		if controllerutil.RemoveFinalizer(&memberCluster, customDeletionBlockerFinalizer) {
+			if err := hubClient.Update(ctx, &memberCluster); err != nil {
+				return err
+			}
+		}
+		if err := hubClient.Delete(ctx, &memberCluster); client.IgnoreNotFound(err) != nil {
+			return err
+		}
+		return fmt.Errorf("member cluster %s is not deleted yet", name)
+	}, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to let member cluster leave")
 }
 
 func createPickFixedCRPWithPolicySnapshot(crpName string, targetClusters []string, policySnapshotName string) {

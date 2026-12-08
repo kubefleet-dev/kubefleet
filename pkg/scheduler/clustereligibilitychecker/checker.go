@@ -99,9 +99,9 @@ func New(opts ...Option) *ClusterEligibilityChecker {
 // IsEligible returns if a cluster is eligible for resource placement; if not, it will
 // also return the reason.
 func (checker *ClusterEligibilityChecker) IsEligible(cluster *clusterv1beta1.MemberCluster) (eligible bool, reason string) {
-	// Filter out clusters that have left the fleet.
+	// Filter out clusters that are leaving the fleet.
 	if !cluster.GetDeletionTimestamp().IsZero() {
-		return false, "cluster has left the fleet"
+		return false, "cluster is leaving the fleet"
 	}
 
 	// Note that the following checks are performed against one specific agent, i.e., the member
