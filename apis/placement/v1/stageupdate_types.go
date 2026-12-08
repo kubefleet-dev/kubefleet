@@ -111,7 +111,32 @@ type UpdateRunSpec struct {
 	// +kubebuilder:default=Initialize
 	// +kubebuilder:validation:Enum=Initialize;Run;Stop
 	State State `json:"state,omitempty"`
+
+	// UnmatchedClusterPolicy defines what happens when the placement has selected clusters that match
+	// no stage of the update strategy, for example a newly joined cluster that has not been labeled yet.
+	// Fail: The update run fails to initialize (default).
+	// Skip: The update run leaves those clusters out and continues with the clusters that match a stage.
+	// The resources on the skipped clusters are not updated by this update run; the skipped clusters are
+	// listed in the `unmatchedClusters` status field.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:default=Fail
+	// +kubebuilder:validation:Enum=Fail;Skip
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="unmatchedClusterPolicy is immutable"
+	UnmatchedClusterPolicy UnmatchedClusterPolicy `json:"unmatchedClusterPolicy,omitempty"`
 }
+
+// UnmatchedClusterPolicy defines what an update run does with the clusters that are selected by the placement
+// but match no stage of the update strategy.
+type UnmatchedClusterPolicy string
+
+const (
+	// UnmatchedClusterPolicyFail fails the initialization of the update run when there are clusters
+	// that match no stage.
+	UnmatchedClusterPolicyFail UnmatchedClusterPolicy = "Fail"
+
+	// UnmatchedClusterPolicySkip leaves the clusters that match no stage out of the update run.
+	UnmatchedClusterPolicySkip UnmatchedClusterPolicy = "Skip"
+)
 
 // +genclient
 // +genclient:cluster
@@ -251,6 +276,13 @@ type UpdateRunStatus struct {
 	// cluster is included in exactly one stage.
 	// +kubebuilder:validation:Optional
 	UpdateStrategySnapshot *UpdateStrategySpec `json:"stagedUpdateStrategySnapshot,omitempty"`
+
+	// UnmatchedClusters lists the clusters that are selected by the placement but match no stage of
+	// the update strategy, sorted by name. It is recorded when the update run initializes.
+	// With the `Skip` unmatched cluster policy these clusters are left out of the update run;
+	// with the `Fail` policy they are the reason why the update run fails to initialize.
+	// +kubebuilder:validation:Optional
+	UnmatchedClusters []string `json:"unmatchedClusters,omitempty"`
 
 	// StagesStatus lists the current updating status of each stage.
 	// The list is empty if the update run is not started or failed to initialize.

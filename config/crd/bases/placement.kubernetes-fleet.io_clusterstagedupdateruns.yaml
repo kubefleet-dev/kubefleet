@@ -116,6 +116,22 @@ spec:
                 - Run
                 - Stop
                 type: string
+              unmatchedClusterPolicy:
+                default: Fail
+                description: |-
+                  UnmatchedClusterPolicy defines what happens when the placement has selected clusters that match
+                  no stage of the update strategy, for example a newly joined cluster that has not been labeled yet.
+                  Fail: The update run fails to initialize (default).
+                  Skip: The update run leaves those clusters out and continues with the clusters that match a stage.
+                  The resources on the skipped clusters are not updated by this update run; the skipped clusters are
+                  listed in the `unmatchedClusters` status field.
+                enum:
+                - Fail
+                - Skip
+                type: string
+                x-kubernetes-validations:
+                - message: unmatchedClusterPolicy is immutable
+                  rule: self == oldSelf
             required:
             - placementName
             - stagedRolloutStrategyName
@@ -1351,6 +1367,15 @@ spec:
                   - stageName
                   type: object
                 type: array
+              unmatchedClusters:
+                description: |-
+                  UnmatchedClusters lists the clusters that are selected by the placement but match no stage of
+                  the update strategy, sorted by name. It is recorded when the update run initializes.
+                  With the `Skip` unmatched cluster policy these clusters are left out of the update run;
+                  with the `Fail` policy they are the reason why the update run fails to initialize.
+                items:
+                  type: string
+                type: array
             type: object
         required:
         - spec
@@ -2539,6 +2564,22 @@ spec:
                 - Run
                 - Stop
                 type: string
+              unmatchedClusterPolicy:
+                default: Fail
+                description: |-
+                  UnmatchedClusterPolicy defines what happens when the placement has selected clusters that match
+                  no stage of the update strategy, for example a newly joined cluster that has not been labeled yet.
+                  Fail: The update run fails to initialize (default).
+                  Skip: The update run leaves those clusters out and continues with the clusters that match a stage.
+                  The resources on the skipped clusters are not updated by this update run; the skipped clusters are
+                  listed in the `unmatchedClusters` status field.
+                enum:
+                - Fail
+                - Skip
+                type: string
+                x-kubernetes-validations:
+                - message: unmatchedClusterPolicy is immutable
+                  rule: self == oldSelf
             required:
             - placementName
             - stagedRolloutStrategyName
@@ -3822,6 +3863,15 @@ spec:
                   - clusters
                   - stageName
                   type: object
+                type: array
+              unmatchedClusters:
+                description: |-
+                  UnmatchedClusters lists the clusters that are selected by the placement but match no stage of
+                  the update strategy, sorted by name. It is recorded when the update run initializes.
+                  With the `Skip` unmatched cluster policy these clusters are left out of the update run;
+                  with the `Fail` policy they are the reason why the update run fails to initialize.
+                items:
+                  type: string
                 type: array
             type: object
         required:
