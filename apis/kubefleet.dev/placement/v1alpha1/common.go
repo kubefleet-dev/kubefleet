@@ -54,6 +54,19 @@ const (
 	// topology.kubernetes.io/region label key, and `alias` in place of the cluster alias label
 	// (placement/v1beta1's ClusterAliasLabel).
 	ClusterSelectorsAnnotation = KubeFleetPrefix + "cluster-selectors"
+
+	// FulfillerFinalizer is the finalizer a provider places on a cluster claim when it accepts it,
+	// so that a withdrawn claim is not removed before the provider has cancelled or cleaned up the
+	// provisioning it started. KubeFleet never removes it.
+	FulfillerFinalizer = KubeFleetPrefix + "fulfiller"
+
+	// FulfilledClaimNameLabel and FulfilledClaimUIDLabel are set by a provider on the member cluster it
+	// provisions for a cluster claim, so that the provider can find the clusters it owns for a claim
+	// (by name, which KubeFleet keeps stable across re-issues of the same claim) and tell apart the
+	// one it provisioned for this very claim (by UID). The name label is shortened when the claim
+	// name does not fit in a label value; the UID always fits.
+	FulfilledClaimNameLabel = KubeFleetPrefix + "fulfilled-claim-name"
+	FulfilledClaimUIDLabel  = KubeFleetPrefix + "fulfilled-claim-uid"
 )
 
 // The labels that record, on a placement policy KubeFleet generated from an annotation, the

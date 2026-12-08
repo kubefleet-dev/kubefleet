@@ -18,5 +18,19 @@ package v1alpha1
 
 const (
 	// The Kinds of API resource types in this package.
-	ClusterClaimKind = "ClusterClaim"
+	ClusterClaimKind         = "ClusterClaim"
+	ClusterProviderClassKind = "ClusterProviderClass"
+)
+
+const (
+	// IsDefaultClusterProviderClassAnnotation marks the ClusterProviderClass that placement policies
+	// use when they name none, in the way the storage.kubernetes.io/is-default-class annotation marks
+	// a StorageClass. Its value must be "true". When more than one class carries it, no class is the
+	// default and a policy that names none issues no cluster claims.
+	IsDefaultClusterProviderClassAnnotation = "cluster.kubefleet.dev/is-default-class"
+
+	// ProvisionedClusterNameAnnotation records on a cluster claim, before the provider creates anything,
+	// the name of the cluster it will provision for the claim, so that a provider restarted mid-flight
+	// resumes with the same cluster instead of creating a second one.
+	ProvisionedClusterNameAnnotation = "cluster.kubefleet.dev/provisioned-cluster-name"
 )
