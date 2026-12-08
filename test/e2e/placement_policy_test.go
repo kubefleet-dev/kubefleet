@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	kfrolloutv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/rollout/v1alpha1"
 	"github.com/kubefleet-dev/kubefleet/test/e2e/framework"
@@ -102,11 +103,11 @@ func cleanupWorkResourcesOnHubAndMembers() {
 
 // claimsOfPolicy lists the cluster claims added for a policy through the ownership labels; the
 // namespace label is empty for claims of a cluster-scoped policy.
-func claimsOfPolicy(name, namespace string) (*kfplacementv1alpha1.ClusterClaimList, error) {
-	claims := &kfplacementv1alpha1.ClusterClaimList{}
+func claimsOfPolicy(name, namespace string) (*kfclusterv1alpha1.ClusterClaimList, error) {
+	claims := &kfclusterv1alpha1.ClusterClaimList{}
 	err := hubClient.List(ctx, claims, client.MatchingLabels{
-		kfplacementv1alpha1.ClusterClaimPlacementPolicyNameLabel:      name,
-		kfplacementv1alpha1.ClusterClaimPlacementPolicyNamespaceLabel: namespace,
+		kfclusterv1alpha1.ClusterClaimPlacementPolicyNameLabel:      name,
+		kfclusterv1alpha1.ClusterClaimPlacementPolicyNamespaceLabel: namespace,
 	})
 	return claims, err
 }
@@ -278,7 +279,7 @@ var _ = Describe("placement policy scheduling and cluster claims", Label("placem
 			ObjectMeta: metav1.ObjectMeta{Name: policyName, Namespace: policyNS},
 		})).Should(Succeed(), "Failed to delete the placement policy")
 		Eventually(func() error {
-			err := hubClient.Get(ctx, types.NamespacedName{Name: claimName}, &kfplacementv1alpha1.ClusterClaim{})
+			err := hubClient.Get(ctx, types.NamespacedName{Name: claimName}, &kfclusterv1alpha1.ClusterClaim{})
 			if err == nil {
 				return fmt.Errorf("the cluster claim still exists")
 			}
