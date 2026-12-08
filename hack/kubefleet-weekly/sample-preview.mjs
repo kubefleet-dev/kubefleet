@@ -51,16 +51,21 @@ function escapeHtml(text) {
 function slackText(text) {
   return escapeHtml(text.replace(/&(amp|lt|gt);/g, entity => ({
     '&amp;': '&', '&lt;': '<', '&gt;': '>',
-  })[entity])).replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>').replaceAll('\n', '<br>\n');
+  })[entity])).replaceAll('\n', '<br>\n');
 }
 
 function inlinePreview(text) {
-  const links = /<(https:\/\/github\.com\/kubefleet-dev\/kubefleet(?:\/[^<>|\s]*)?)\|([^<>]*)>/g;
+  const tokens = /<(https:\/\/github\.com\/kubefleet-dev\/kubefleet(?:\/[^<>|\s]*)?)\|([^<>]*)>|\*([^*\n]+)\*|_([^_\n]+)_/g;
   const parts = [];
   let start = 0;
-  for (const match of text.matchAll(links)) {
+  for (const match of text.matchAll(tokens)) {
     parts.push(slackText(text.slice(start, match.index)));
-    parts.push(`<a href="${escapeHtml(match[1])}">${slackText(match[2])}</a>`);
+    if (match[1]) {
+      parts.push(`<a href="${escapeHtml(match[1])}">${slackText(match[2])}</a>`);
+    } else {
+      const tag = match[3] ? 'strong' : 'em';
+      parts.push(`<${tag}>${inlinePreview(match[3] ?? match[4])}</${tag}>`);
+    }
     start = match.index + match[0].length;
   }
   parts.push(slackText(text.slice(start)));
@@ -73,10 +78,25 @@ export function renderSamplePreview(payload = samplePayload()) {
       case 'header':
         return `<h2>${slackText(block.text.text)}</h2>`;
       case 'section': {
-        const heading = block.text.text.match(/^\*([^*\n]+)\*\n/);
-        const body = heading ? block.text.text.slice(heading[0].length) : block.text.text;
-        return `${heading ? `<h3>${slackText(heading[1])}</h3>\n` : ''}<p>${inlinePreview(body)}</p>`;
+        const text = block.text?.text ?? '';
+        const heading = text.match(/^\*([^*<\n]+)\*(?:\n|$)/);
+        const body = heading ? text.slice(heading[0].length) : text;
+        const parts = [];
+        if (heading) parts.push(`<h3>${slackText(heading[1])}</h3>`);
+        if (body) parts.push(`<p>${inlinePreview(body)}</p>`);
+        if (block.fields?.length) {
+          const rows = [];
+          for (let index = 0; index < block.fields.length; index += 2) {
+            rows.push(`<tr>${block.fields.slice(index, index + 2)
+              .map(field => `<td>${inlinePreview(field.text)}</td>`).join('')}</tr>`);
+          }
+          parts.push(`<table><tbody>${rows.join('\n')}</tbody></table>`);
+        }
+        if (!parts.length) throw new Error('Empty section in sample preview.');
+        return parts.join('\n');
       }
+      case 'divider':
+        return '<hr>';
       case 'context':
         return `<p><sub>${block.elements.map(element => inlinePreview(element.text)).join('<br>')}</sub></p>`;
       default:

@@ -219,6 +219,15 @@ function plain(value, limit = 180) {
     .replace(/[*_~`|]/g, '').slice(0, limit));
 }
 
+function shortDate(value, time = false) {
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short', day: 'numeric', timeZone: 'UTC',
+    ...(time ? { year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : {}),
+  }).format(new Date(value));
+}
+
+const markdown = text => ({ type: 'mrkdwn', text, verbatim: true });
+
 function itemLine(item, assigned) {
   if (!Number.isSafeInteger(item.number) || item.number <= 0
       || item.url !== `https://github.com/${REPOSITORY}/${assigned ? 'issues' : 'pull'}/${item.number}`
@@ -234,7 +243,7 @@ function itemLine(item, assigned) {
   const details = assigned
     ? `Assigned: ${names}${extra > 0 ? ` (+${extra} more)` : ''}`
     : `Author: ${plain(item.author?.login ?? 'deleted user', 40)}${names ? `; requested: ${names}` : ''}${extra > 0 ? ` (+${extra} more)` : ''}`;
-  return `- <${item.url}|#${item.number}> ${plain(item.title)}\n  ${details}; updated ${item.updatedAt.slice(0, 10)}`;
+  return `*<${item.url}|#${item.number} ${plain(item.title)}>*\n_${details} \u00b7 Updated ${shortDate(item.updatedAt)}_`;
 }
 
 export function renderDigest(digest) {
@@ -245,43 +254,55 @@ export function renderDigest(digest) {
     throw new Error('Incomplete or inconsistent GitHub overview; nothing was posted.');
   }
   const delta = value => value > 0 ? `+${value}` : String(value);
+  const trend = value => `${value > 0 ? '\u2191' : value < 0 ? '\u2193' : '\u2194'} ${delta(value)} in the last 7 days`;
   const sections = [
-    ['assigned', 'Assigned issues needing attention', 'is:issue is:open -no:assignee'],
-    ['review', 'PRs needing review', 'is:pr is:open draft:false'],
-    ['approved', 'Approved PRs awaiting maintainer action', 'is:pr is:open draft:false'],
+    ['assigned', '\uD83D\uDCCB Assigned issues needing attention', 'is:issue is:open -no:assignee'],
+    ['review', '\uD83D\uDC40 PRs needing review', 'is:pr is:open draft:false'],
+    ['approved', '\u2705 Approved PRs awaiting maintainer action', 'is:pr is:open draft:false'],
   ];
   const blocks = [
     { type: 'header', text: { type: 'plain_text', text: 'KubeFleet Weekly', emoji: false } },
-    { type: 'section', text: { type: 'mrkdwn', text: `Outstanding work in <https://github.com/${REPOSITORY}|${REPOSITORY}> as of ${digest.generatedAt.slice(0, 10)} (UTC).`, verbatim: true } },
-    { type: 'section', text: {
-      type: 'mrkdwn',
-      text: `*Overview*\nOpen issues: *${totals.issues}* (${delta(changes.issues)} over the last 7 days)\nOpen PRs: *${totals.pullRequests}* (${delta(changes.pullRequests)} over the last 7 days)\nIncludes unassigned issues and draft PRs. Net change uses available creation/close/reopen/merge history; deletions and transfers are not tracked. Comparison: ${changes.since} to ${changes.until}.`,
-      verbatim: true,
-    } },
+    { type: 'context', elements: [markdown(`<https://github.com/${REPOSITORY}|${REPOSITORY}> \u00b7 Weekly maintainer digest\n${shortDate(changes.since, true)} - ${shortDate(changes.until, true)} UTC`)] },
+    {
+      type: 'section',
+      text: markdown('*This week at a glance*'),
+      fields: [
+        markdown(`*Open issues*\n*${totals.issues}*\n${trend(changes.issues)}`),
+        markdown(`*Open PRs*\n*${totals.pullRequests}*\n${trend(changes.pullRequests)}`),
+        markdown(`*Awaiting review*\n*${digest.sections.review.length}*\nNon-draft PRs`),
+        markdown(`*Approved PRs*\n*${digest.sections.approved.length}*\nAwaiting maintainer action`),
+      ],
+    },
+    { type: 'divider' },
   ];
   for (const [key, title, query] of sections) {
     const items = digest.sections[key];
-    // Keep every section below Slack's 3,000-character limit, including its footer.
+    // Keep grouped rows comfortably below Slack's 3,000-character section limit.
     const lines = [];
     let length = 0;
     for (const item of items) {
       const line = itemLine(item, key === 'assigned');
-      if (lines.length === 5 || length + line.length + 1 > 2_400) break;
+      if (lines.length === 5 || length + line.length + 2 > 2_400) break;
       lines.push(line);
-      length += line.length + 1;
+      length += line.length + 2;
     }
     // The full PR list is deliberately broader: GitHub search does not reproduce
     // the conservative review fallback used when no review policy is configured.
-    const url = `https://github.com/${REPOSITORY}/${key === 'assigned' ? 'issues' : 'pulls'}?q=${encodeURIComponent(query)}`;
+    const url = `https://github.com/${REPOSITORY}/${key === 'assigned' ? 'issues' : 'pulls'}?q=${encodeURIComponent(`${query} sort:updated-asc`)}`;
     const omitted = items.length - lines.length;
     const footer = `${omitted ? `${omitted} more not shown. ` : ''}<${url}|Browse ${key === 'assigned' ? 'assigned issues' : 'all non-draft open PRs'}>`;
-    const text = `*${title} (${items.length})*\n${lines.join('\n') || 'None.'}\n${footer}`;
-    blocks.push({ type: 'section', text: { type: 'mrkdwn', text, verbatim: true } });
+    blocks.push(
+      { type: 'section', text: markdown(`*${title} (${items.length})*`) },
+      { type: 'section', text: markdown(lines.join('\n\n') || '_Nothing to highlight._') },
+      { type: 'context', elements: [markdown(footer)] },
+      { type: 'divider' },
+    );
   }
-  blocks.push({
-    type: 'context',
-    elements: [{ type: 'mrkdwn', text: 'Oldest activity first; up to 5 items per section. Approval is not proof of passing checks or mergeability. Maintainers decide whether to merge or close.', verbatim: true }],
-  });
+  blocks.push(
+    { type: 'section', text: markdown(`*<https://github.com/${REPOSITORY}/issues?q=${encodeURIComponent('is:issue is:open')}|Open issues>* \u00b7 *<https://github.com/${REPOSITORY}/pulls?q=${encodeURIComponent('is:pr is:open')}|Open pull requests>*`) },
+    { type: 'context', elements: [markdown('Oldest activity first \u00b7 Up to 5 items per section \u00b7 Totals include unassigned issues and draft PRs')] },
+    { type: 'context', elements: [markdown('Net changes use creation/close/reopen/merge history; deletions and transfers are not tracked. Approval is not proof of passing checks or mergeability.')] },
+  );
   return {
     text: `KubeFleet Weekly: ${totals.issues} open issues (${delta(changes.issues)}), ${totals.pullRequests} open PRs (${delta(changes.pullRequests)}) over the last 7 days. ${digest.sections.assigned.length} assigned issues, ${digest.sections.review.length} PRs needing review, ${digest.sections.approved.length} approved PRs.`,
     blocks,

@@ -193,7 +193,7 @@ test('renders counts, empty sections, pending reviewers and deleted authors', ()
   })] }));
   const rendered = JSON.stringify(payload);
   assert.match(rendered, /Assigned issues needing attention \(0\)/);
-  assert.match(rendered, /None\./);
+  assert.match(rendered, /Nothing to highlight/);
   assert.match(rendered, /Author: deleted user; requested: maintainers/);
   assert.match(rendered, /Approved PRs awaiting maintainer action \(0\)/);
   assert.match(payload.text, /1 PRs needing review/);
@@ -202,15 +202,20 @@ test('renders counts, empty sections, pending reviewers and deleted authors', ()
 
 test('overview precedes details and displays signed changes without fabricating a baseline', () => {
   const payload = renderDigest(digest());
-  assert.match(payload.blocks[2].text.text, /^\*Overview\*/);
-  assert.match(payload.blocks[2].text.text, /Open issues: \*125\* \(\+5 over the last 7 days\)/);
-  assert.match(payload.blocks[2].text.text, /Open PRs: \*32\* \(-3 over the last 7 days\)/);
-  assert.match(payload.blocks[2].text.text, /Includes unassigned issues and draft PRs/);
-  assert.match(payload.blocks[2].text.text, /deletions and transfers are not tracked/);
-  assert.match(payload.blocks[3].text.text, /Assigned issues needing attention/);
+  const overviewIndex = payload.blocks.findIndex(block => block.fields);
+  const overview = payload.blocks[overviewIndex];
+  assert.match(overview.text.text, /This week at a glance/);
+  assert.match(overview.fields[0].text, /\*Open issues\*\n\*125\*\n\u2191 \+5 in the last 7 days/);
+  assert.match(overview.fields[1].text, /\*Open PRs\*\n\*32\*\n\u2193 -3 in the last 7 days/);
+  assert.match(overview.fields[2].text, /\*Awaiting review\*\n\*0\*/);
+  assert.match(overview.fields[3].text, /\*Approved PRs\*\n\*0\*/);
+  assert.ok(overviewIndex < payload.blocks.findIndex(block => block.text?.text.includes('Assigned issues needing attention')));
+  const rendered = JSON.stringify(payload);
+  assert.match(rendered, /Totals include unassigned issues and draft PRs/);
+  assert.match(rendered, /deletions and transfers are not tracked/);
   const unchanged = digest();
   unchanged.changes.issues = 0;
-  assert.match(renderDigest(unchanged).blocks[2].text.text, /\(0 over the last 7 days\)/);
+  assert.match(renderDigest(unchanged).blocks.find(block => block.fields).fields[0].text, /\u2194 0 in the last 7 days/);
   assert.throws(() => renderDigest({ ...digest(), changes: undefined }), /Incomplete/);
 });
 
@@ -218,7 +223,7 @@ test('escapes Slack injection, formatting and multi-line titles', () => {
   const payload = renderDigest(digest({ assigned: [issue(1, {
     title: '<!channel> <@U123> & *bold* _italic_ ~strike~ `code` | @here\nfake entry',
   })] }));
-  const text = payload.blocks[3].text;
+  const text = payload.blocks.find(block => block.text?.text.includes('/issues/1|')).text;
   assert.match(text.text, /&lt;!channel&gt; &lt;@U123&gt; &amp; bold italic strike code  @here fake entry/);
   assert.doesNotMatch(text.text, /<!channel>|<@U123>|\*bold\*|\\n/);
   assert.equal(text.verbatim, true);
@@ -234,17 +239,27 @@ test('bounds blocks and total payload, with accurate overflow and full-list link
     review: many.map(item => pr(item.number, { title: item.title })),
     approved: [pr(1001, { reviewDecision: 'APPROVED' })],
   }));
-  for (const block of payload.blocks.filter(block => block.type === 'section')) {
-    assert.ok(block.text.text.length <= 3_000, `${block.text.text.length} exceeds Slack's section limit`);
+  assert.ok(payload.blocks.length <= 50);
+  for (const block of payload.blocks) {
+    if (block.text && block.type === 'section') {
+      assert.ok(block.text.text.length <= 3_000, `${block.text.text.length} exceeds Slack's section limit`);
+    }
+    for (const field of block.fields ?? []) assert.ok(field.text.length <= 2_000);
+    for (const element of block.type === 'context' ? block.elements : []) assert.ok(element.text.length <= 2_000);
   }
   assert.ok(JSON.stringify(payload).length < 40_000);
-  const assignedText = payload.blocks[3].text.text;
-  const shown = [...assignedText.matchAll(/\|#\d+>/g)].length;
-  assert.match(assignedText, new RegExp(`${1000 - shown} more not shown`));
+  const assignedText = payload.blocks.find(block => block.text?.text.includes('/issues/1|')).text.text;
+  const shown = [...assignedText.matchAll(/\|#\d+ /g)].length;
+  const assignedFooter = payload.blocks.find(block => block.type === 'context'
+    && block.elements[0].text.includes('Browse assigned issues')).elements[0].text;
+  assert.match(assignedFooter, new RegExp(`${1000 - shown} more not shown`));
   assert.match(assignedText, /\(\+95 more\)/);
-  assert.match(assignedText, /Browse assigned issues/);
-  assert.match(assignedText, /is%3Aissue%20is%3Aopen%20-no%3Aassignee/);
-  assert.match(payload.blocks[4].text.text, /Browse all non-draft open PRs/);
+  assert.match(assignedFooter, /is%3Aissue%20is%3Aopen%20-no%3Aassignee/);
+  const navigation = payload.blocks.find(block => block.text?.text.includes('|Open pull requests>')).text.text;
+  assert.match(navigation, /issues\?q=is%3Aissue%20is%3Aopen\|Open issues/);
+  assert.match(navigation, /pulls\?q=is%3Apr%20is%3Aopen\|Open pull requests/);
+  assert.ok(payload.blocks.every(block => block.type !== 'actions' && !block.accessory));
+  assert.match(JSON.stringify(payload), /Browse all non-draft open PRs/);
 });
 
 test('rejects invalid item URLs before they can become Slack links', () => {
@@ -379,17 +394,21 @@ test('sample summary renders production headings, links, overflow, and warnings 
   assert.match(preview, /Sample data only/);
   assert.match(preview, /fictional, not live GitHub data/);
   assert.match(preview, /<h2>KubeFleet Weekly<\/h2>/);
-  assert.match(preview, /<h3>Overview<\/h3>/);
-  assert.match(preview, /Open issues: <strong>125<\/strong> \(\+5 over the last 7 days\)/);
-  assert.match(preview, /Open PRs: <strong>32<\/strong> \(-3 over the last 7 days\)/);
-  assert.match(preview, /<h3>Assigned issues needing attention \(7\)<\/h3>/);
-  assert.match(preview, /<h3>PRs needing review \(2\)<\/h3>/);
-  assert.match(preview, /<h3>Approved PRs awaiting maintainer action \(1\)<\/h3>/);
-  assert.match(preview, /<a href="https:\/\/github.com\/kubefleet-dev\/kubefleet\/issues\/10001">#10001<\/a>/);
-  assert.match(preview, /Assigned: sample-maintainer; updated 2026-12-01/);
+  assert.match(preview, /<h3>This week at a glance<\/h3>/);
+  assert.match(preview, /Open issues<\/strong><br>\n<strong>125<\/strong><br>\n\u2191 \+5/);
+  assert.match(preview, /Open PRs<\/strong><br>\n<strong>32<\/strong><br>\n\u2193 -3/);
+  assert.equal((preview.match(/<td>/g) ?? []).length, 4);
+  assert.equal((preview.match(/<tr>/g) ?? []).length, 2);
+  assert.match(preview, /Assigned issues needing attention \(7\)<\/h3>/);
+  assert.match(preview, /PRs needing review \(2\)<\/h3>/);
+  assert.match(preview, /Approved PRs awaiting maintainer action \(1\)<\/h3>/);
+  assert.match(preview, /<strong><a href="https:\/\/github.com\/kubefleet-dev\/kubefleet\/issues\/10001">#10001 Investigate placement status not refreshing<\/a><\/strong>/);
+  assert.match(preview, /<em>Assigned: sample-maintainer \u00b7 Updated Dec 1<\/em>/);
   assert.match(preview, /requested: sample-reviewer/);
   assert.match(preview, /2 more not shown/);
   assert.match(preview, /Approval is not proof of passing checks or mergeability/);
+  assert.match(preview, /<hr>/);
+  assert.match(preview, /<strong><a href="[^"]+">Open pull requests<\/a><\/strong>/);
   assert.doesNotMatch(preview, /"blocks"|<https:|<pre>/);
 });
 
@@ -400,11 +419,16 @@ test('sample summary preserves the formatted content and safely escapes injected
   const preview = renderSamplePreview(payload);
   assert.match(preview, /Assigned issues needing attention \(1\)/);
   assert.match(preview, /PRs needing review \(0\)/);
-  assert.match(preview, /None\./);
+  assert.match(preview, /Nothing to highlight/);
   assert.match(preview, /&lt;script&gt;bad&lt;\/script&gt; &amp; &quot;quotes&quot;/);
   assert.match(preview, /&lt;!channel&gt;/);
   assert.doesNotMatch(preview, /<script>|href="javascript:|<!channel>/);
   assert.throws(() => renderSamplePreview({ blocks: [{ type: 'unknown' }] }), /Unsupported Slack block/);
+  const formattedLink = renderSamplePreview({ blocks: [{ type: 'section', text: {
+    text: '*<https://github.com/kubefleet-dev/kubefleet/issues?q=label%3Aa_b_c|Safe title>*\n_Metadata_',
+  } }] });
+  assert.match(formattedLink, /<strong><a href="https:\/\/github.com\/kubefleet-dev\/kubefleet\/issues\?q=label%3Aa_b_c">Safe title<\/a><\/strong>/);
+  assert.match(formattedLink, /<em>Metadata<\/em>/);
 });
 
 test('sample command appends its readable summary without using network access or credentials', async () => {

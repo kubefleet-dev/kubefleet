@@ -14,7 +14,15 @@ An **Overview** at the top shows the totals for all open issues (assigned and
 unassigned) and all open PRs (including drafts), followed by their signed net
 changes over the preceding **seven days**. For example, `125 (+5)` means a net
 increase of five open items from recorded state changes, not five newly created items.
-The exact UTC comparison timestamps are included.
+The UTC comparison window is shown in the header, with times displayed to the minute.
+
+The message uses native Slack Block Kit: a two-column dashboard with four
+headline metrics, directional seven-day changes, section icons and dividers,
+bold linked item titles, quieter italic metadata, and GitHub navigation links.
+Navigation uses ordinary links rather than interactive buttons, keeping the
+digest webhook-only without an interaction acknowledgement service.
+Slack controls fonts, colors, and mobile reflow, so the layout is not a
+pixel-for-pixel reproduction of a Teams Adaptive Card.
 
 Changes are reconstructed from creation times and fully paginated close,
 reopen, and merge history. An item opened and closed during the window has zero
@@ -129,7 +137,9 @@ same production Slack formatter, including section counts, truncation, and
 overflow links. Its overview includes illustrative positive and negative
 seven-day changes. It does not collect live data, require credentials, or post to
 Slack, and works for fork PRs with the existing read-only workflow permissions.
-GitHub approximates the Slack layout; fonts and spacing are not pixel-identical.
+The preview preserves the metric grid, separators, emphasized titles, and
+navigation links. GitHub approximates the Slack layout; fonts
+and spacing are not pixel-identical.
 Manual collection still provides the real JSON payload in its Actions summary.
 
 To print the readable sample locally without authentication:
