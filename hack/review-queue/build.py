@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""Build the data for the review queue page.
+
+Reads the open pull requests of a GitHub repository with the gh CLI, decides
+who each one is waiting on, suggests reviewers from the history of the changed
+files, and writes data.json and data.js next to this script. Open index.html
+to see the result. Nothing is changed on GitHub.
+
+Usage:
+    python3 hack/review-queue/build.py
+    python3 hack/review-queue/build.py --repo owner/name --checkout /path/to/clone --ref origin/main
+"""
+
+import argparse
+import collections
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# Checks that are reported but never hold a pull request back. They fail on most
+# pull requests for reasons the author does not control.
+ADVISORY_CHECKS = frozenset({"markdown-link-check", "codecov/patch", "codecov/project"})
+
+# A pull request that says one of these followed by #N waits on pull request N.
+BLOCKER_TEXT = re.compile(r"\b(?:stacked on|depends on|blocked by|builds on|requires)\s+#(\d+)", re.IGNORECASE)
+
+# Paths that say little about who knows the code.
+NOISE = re.compile(r"(zz_generated|^config/crd/|^go\.(mod|sum)$|^charts/.*/crds/|^vendor/|\.md$)")
+
+BOTS = frozenset({"copilot", "copilot-swe-agent", "copilot-pull-request-reviewer", "dependabot", "codecov"})
+
+OPEN_QUERY = """
+query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    pullRequests(states: OPEN, first: 20, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title url body isDraft createdAt updatedAt mergeable reviewDecision
+        baseRefName headRefName isCrossRepository additions deletions changedFiles
+        author { login __typename }
+        labels(first: 20) { nodes { name } }
+        reviewRequests(first: 20) {
+          nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Team { slug } } }
+        }
+        latestReviews(first: 30) { nodes { state submittedAt author { login __typename } } }
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup {
+          state
+          contexts(first: 80) { nodes { __typename ... on CheckRun { name conclusion } ... on StatusContext { context state } } }
+        } } } }
+        reviewThreads(first: 60) {
+          nodes {
+            isResolved isOutdated
+            opener: comments(first: 1) { nodes { author { login __typename } } }
+            latest: comments(last: 1) { nodes { createdAt author { login __typename } } }
+          }
+        }
+        closingIssuesReferences(first: 5) { nodes { number title url author { login } } }
+        files(first: 100) { nodes { path } }
+        timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT, READY_FOR_REVIEW_EVENT], last: 30) {
+          nodes {
+            __typename
+            ... on ReadyForReviewEvent { createdAt }
+            ... on ReviewRequestedEvent {
+              createdAt
+              requestedReviewer { __typename ... on User { login } ... on Team { slug } }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+MERGED_QUERY = """
+query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: MERGED, first: 25, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        author { login }
+        files(first: 60) { nodes { path } }
+        latestReviews(first: 20) { nodes { author { login __typename } } }
+      }
+    }
+  }
+}
+"""
+
+COMMITS_QUERY = """
+query($owner: String!, $name: String!, $since: GitTimestamp!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { target { ... on Commit {
+      history(first: 100, since: $since, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { author { name user { login } } }
+      }
+    } } }
+  }
+}
+"""
+
+
+# ---------------------------------------------------------------------------
+# The rules. These functions only read their arguments, so the tests call them
+# with recorded pull requests.
+# ---------------------------------------------------------------------------
+
+def is_bot(actor):
+    if not actor:
+        return True
+    login = actor.get("login", "")
+    return actor.get("__typename") == "Bot" or login.endswith("[bot]") or login.lower() in BOTS
+
+
+def login_of(actor):
+    return (actor or {}).get("login", "ghost")
+
+
+def last_commit(pr):
+    nodes = pr["commits"]["nodes"]
+    return nodes[0]["commit"] if nodes else {}
+
+
+def split_checks(pr):
+    """Returns (failing checks that block, failing checks that are advisory, rollup state)."""
+    rollup = last_commit(pr).get("statusCheckRollup") or {}
+    blocking, advisory = set(), set()
+    for check in (rollup.get("contexts") or {}).get("nodes", []):
+        name = check.get("name") or check.get("context") or ""
+        failed = check.get("conclusion") in ("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE") \
+            or check.get("state") in ("FAILURE", "ERROR")
+        if failed:
+            (advisory if name in ADVISORY_CHECKS else blocking).add(name)
+    return sorted(blocking), sorted(advisory), rollup.get("state")
+
+
+def find_blockers(pr, open_prs, default_branch="main"):
+    """Returns the numbers of the other open pull requests this one waits on.
+
+    A pull request waits on another when it targets that pull request's branch
+    (a stacked pull request) or when its description says "stacked on #N",
+    "depends on #N", "blocked by #N", "builds on #N" or "requires #N".
+    """
+    numbers = {p["number"] for p in open_prs}
+    blockers = set()
+    if pr["baseRefName"] != default_branch:
+        for other in open_prs:
+            if other["headRefName"] == pr["baseRefName"] and not other["isCrossRepository"] and other["number"] != pr["number"]:
+                blockers.add(other["number"])
+    for match in BLOCKER_TEXT.finditer(pr.get("body") or ""):
+        n = int(match.group(1))
+        if n in numbers and n != pr["number"]:
+            blockers.add(n)
+    return sorted(blockers)
+
+
+def decide(pr, blockers=()):
+    """Decides who a pull request is waiting on. The first rule that matches wins."""
+    author = login_of(pr["author"])
+    pushed = last_commit(pr).get("committedDate") or pr["createdAt"]
+    failing, advisory, checks = split_checks(pr)
+    reviews = [r for r in pr["latestReviews"]["nodes"] if not is_bot(r["author"]) and r["author"]["login"] != author]
+
+    requested, teams, requested_at = [], [], {}
+    for node in pr["reviewRequests"]["nodes"]:
+        who = node["requestedReviewer"] or {}
+        if who.get("__typename") == "Team":
+            teams.append(who["slug"])
+        elif who.get("login") and not is_bot(who):
+            requested.append(who["login"])
+    ready_at = pr["createdAt"]
+    for event in pr["timelineItems"]["nodes"]:
+        if event["__typename"] == "ReadyForReviewEvent":
+            ready_at = event["createdAt"]
+        else:
+            who = event.get("requestedReviewer") or {}
+            if who.get("login"):
+                requested_at[who["login"]] = event["createdAt"]
+
+    def verdict(kind, who, reason, since):
+        return {
+            "kind": kind, "who": sorted(set(who)), "reason": reason, "since": since,
+            "blockedBy": list(blockers), "requested": sorted(requested), "teams": sorted(teams),
+            "checks": checks, "failing": failing, "advisory": advisory,
+            "reviewed": [{"login": r["author"]["login"], "state": r["state"]} for r in reviews],
+        }
+
+    if pr["isDraft"]:
+        return verdict("draft", [author], "Draft", ready_at)
+    if blockers:
+        return verdict("blocked", [], "Blocked by " + ", ".join(f"#{n}" for n in blockers), ready_at)
+    if pr["mergeable"] == "CONFLICTING":
+        return verdict("author", [author], "Has merge conflicts", pushed)
+    if failing:
+        return verdict("author", [author], "Failing checks: " + ", ".join(failing), pushed)
+
+    blocking = [r for r in reviews if r["state"] == "CHANGES_REQUESTED"]
+    if blocking:
+        fresh = [r for r in blocking if pushed <= r["submittedAt"]]
+        if not fresh:
+            return verdict("reviewer", [r["author"]["login"] for r in blocking], "New commits since changes were requested", pushed)
+        return verdict("author", [author], "Changes requested by " + ", ".join(r["author"]["login"] for r in fresh),
+                       min(r["submittedAt"] for r in fresh))
+
+    owed_by_author, owed_by_reviewer = [], []
+    for thread in pr["reviewThreads"]["nodes"]:
+        if thread["isResolved"] or thread["isOutdated"] or not thread["opener"]["nodes"] or not thread["latest"]["nodes"]:
+            continue
+        opener, latest = thread["opener"]["nodes"][0], thread["latest"]["nodes"][0]
+        if is_bot(opener["author"]):
+            continue
+        if login_of(latest["author"]) == author:
+            owed_by_reviewer.append((opener["author"]["login"], latest["createdAt"]))
+        else:
+            owed_by_author.append((login_of(latest["author"]), latest["createdAt"]))
+    if owed_by_author:
+        return verdict("author", [author], f"{len(owed_by_author)} open review thread(s) need an answer",
+                       min(t for _, t in owed_by_author))
+    reviewers_owing = [w for w, _ in owed_by_reviewer if w != author]
+    if reviewers_owing:
+        return verdict("reviewer", reviewers_owing, "The author answered the open review thread(s)",
+                       min(t for _, t in owed_by_reviewer))
+
+    approvals = [r for r in reviews if r["state"] == "APPROVED"]
+    if pr["reviewDecision"] == "APPROVED" or (pr["reviewDecision"] is None and approvals):
+        since = max((r["submittedAt"] for r in approvals), default=pushed)
+        if checks in ("PENDING", "EXPECTED"):
+            return verdict("merge", [], "Approved, checks still running", since)
+        return verdict("merge", [], "Approved and green", since)
+
+    if requested:
+        return verdict("reviewer", requested, "Review requested", min(requested_at.get(l, ready_at) for l in requested))
+
+    commented = [r for r in reviews if r["state"] == "COMMENTED"]
+    if commented:
+        newest = max(r["submittedAt"] for r in commented)
+        if pushed > newest:
+            return verdict("reviewer", [r["author"]["login"] for r in commented], "New commits since the last review comments", pushed)
+        return verdict("author", [author], "Review comments from " + ", ".join(sorted({r["author"]["login"] for r in commented})), newest)
+    if approvals:
+        return verdict("reviewer", [], "Needs more approvals", max(r["submittedAt"] for r in approvals))
+
+    reason = "No reviewer requested" if not teams else "Only the team " + ", ".join(teams) + " is requested"
+    return verdict("unassigned", [], reason, ready_at)
+
+
+def suggest(author, maintainers, active, commits, reviews, issue_authors, load, limit=2):
+    """Ranks the maintainers who know the changed files. Busy reviewers rank lower."""
+    scores = {}
+    for login in (maintainers & active) - {author}:
+        score = commits[login] + reviews[login] + (5 if login in issue_authors else 0)
+        if score:
+            scores[login] = score - 0.5 * load[login]
+    return [login for login, _ in sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]]
+
+
+# ---------------------------------------------------------------------------
+# Reading GitHub and git.
+# ---------------------------------------------------------------------------
+
+def run(cmd):
+    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+
+
+def graphql(query, **variables):
+    cmd = ["gh", "api", "graphql", "-f", "query=" + query]
+    for key, value in variables.items():
+        if value is not None:
+            cmd += ["-f", f"{key}={value}"]
+    return json.loads(run(cmd))["data"]["repository"]
+
+
+def fetch_open(owner, name):
+    prs, after, default_branch = [], None, "main"
+    while True:
+        repo = graphql(OPEN_QUERY, owner=owner, name=name, after=after)
+        default_branch = repo["defaultBranchRef"]["name"]
+        page = repo["pullRequests"]
+        prs += page["nodes"]
+        if not page["pageInfo"]["hasNextPage"]:
+            return prs, default_branch
+        after = page["pageInfo"]["endCursor"]
+
+
+def fetch_review_history(owner, name, pages=6):
+    """Returns {path: Counter(login)} of who reviewed the recently merged pull requests."""
+    paths, after = collections.defaultdict(collections.Counter), None
+    for _ in range(pages):
+        page = graphql(MERGED_QUERY, owner=owner, name=name, after=after)["pullRequests"]
+        for pr in page["nodes"]:
+            reviewers = {r["author"]["login"] for r in pr["latestReviews"]["nodes"] if not is_bot(r["author"])}
+            reviewers.discard(login_of(pr["author"]))
+            for f in pr["files"]["nodes"]:
+                if not NOISE.search(f["path"]):
+                    for login in reviewers:
+                        paths[f["path"]][login] += 1
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        after = page["pageInfo"]["endCursor"]
+    return paths
+
+
+def fetch_commit_logins(owner, name, days=365):
+    """Returns {git author name: GitHub login} from the default branch history."""
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    names, after = {}, None
+    for _ in range(30):
+        history = graphql(COMMITS_QUERY, owner=owner, name=name, since=since, after=after)["defaultBranchRef"]["target"]["history"]
+        for node in history["nodes"]:
+            author = node["author"] or {}
+            if author.get("name") and (author.get("user") or {}).get("login"):
+                names.setdefault(author["name"], author["user"]["login"])
+        if not history["pageInfo"]["hasNextPage"]:
+            break
+        after = history["pageInfo"]["endCursor"]
+    return names
+
+
+def cached(key, fetch):
+    """Keeps a fetched value for the rest of the day, so local runs stay fast."""
+    path = os.path.join(HERE, ".cache.json")
+    today = datetime.date.today().isoformat()
+    cache = json.load(open(path)) if os.path.exists(path) else {}
+    if cache.get("day") != today:
+        cache = {"day": today}
+    if key not in cache:
+        cache[key] = fetch()
+        with open(path, "w") as f:
+            json.dump(cache, f)
+    return cache[key]
+
+
+def read_maintainers(checkout):
+    """Returns ({login}, {name in the table: login}) from MAINTAINERS.md."""
+    logins, names = set(), {}
+    path = os.path.join(checkout, "MAINTAINERS.md")
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            m = re.search(r"^\|\s*([^|]+?)\s*\|.*github\.com/([A-Za-z0-9-]+)", line)
+            if m:
+                logins.add(m.group(2))
+                names[m.group(1)] = m.group(2)
+    return logins, names
+
+
+def git_authors(checkout, ref, since, paths=()):
+    cmd = ["git", "-C", checkout, "log", ref, f"--since={since}", "--no-merges", "--format=%an"]
+    if paths:
+        cmd += ["--"] + list(paths)
+    try:
+        return [a for a in run(cmd).split("\n") if a]
+    except subprocess.CalledProcessError:
+        return []
+
+
+def viewer():
+    """The login of whoever runs the script locally, so the page opens on their own queue."""
+    if os.environ.get("CI"):
+        return ""
+    try:
+        return run(["gh", "api", "user", "-q", ".login"]).strip()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return ""
+
+
+def build(args):
+    owner, name = args.repo.split("/")
+    checkout = os.path.abspath(args.checkout)
+    maintainers, names = read_maintainers(checkout)
+    names = {**cached("logins", lambda: fetch_commit_logins(owner, name)), **names}
+    reviewed = {p: collections.Counter(c) for p, c in cached("reviews", lambda: fetch_review_history(owner, name)).items()}
+    raw, default_branch = fetch_open(owner, name)
+
+    recent = {names[a] for a in git_authors(checkout, args.ref, "120 days ago") if a in names}
+    active = recent | {login for c in reviewed.values() for login in c}
+
+    items = []
+    for pr in raw:
+        item = {
+            "number": pr["number"], "title": pr["title"], "url": pr["url"], "author": login_of(pr["author"]),
+            "bot": is_bot(pr["author"]), "createdAt": pr["createdAt"], "updatedAt": pr["updatedAt"],
+            "base": pr["baseRefName"], "additions": pr["additions"], "deletions": pr["deletions"], "files": pr["changedFiles"],
+            "labels": [l["name"] for l in pr["labels"]["nodes"]],
+            "issues": [{"number": i["number"], "title": i["title"], "url": i["url"], "author": login_of(i["author"])}
+                       for i in pr["closingIssuesReferences"]["nodes"]],
+        }
+        item.update(decide(pr, find_blockers(pr, raw, default_branch)))
+        item["_paths"] = [f["path"] for f in pr["files"]["nodes"]]
+        items.append(item)
+
+    blocks = collections.defaultdict(list)
+    for item in items:
+        for n in item["blockedBy"]:
+            blocks[n].append(item["number"])
+    load = collections.Counter(login for item in items if item["kind"] == "reviewer" for login in item["who"])
+
+    for item in items:
+        paths = item.pop("_paths")
+        item["blocks"] = sorted(blocks[item["number"]])
+        kept = [p for p in paths if not NOISE.search(p)]
+        item["areas"] = [a for a, _ in collections.Counter("/".join(p.split("/")[:3]) for p in kept).most_common(3)]
+        item["touched"], item["suggested"] = [], []
+        if item["bot"]:
+            continue
+        commits = collections.Counter(names.get(a, a) for a in git_authors(checkout, args.ref, "12 months ago", kept[:40])
+                                      if "[bot]" not in a and a.lower() not in BOTS) if kept else collections.Counter()
+        reviews = collections.Counter()
+        for path in kept:
+            reviews.update(reviewed.get(path, {}))
+        people = (set(commits) | set(reviews)) - {item["author"]}
+        logins = set(names.values()) | set(reviews)
+        item["touched"] = [
+            {"who": w, "login": w in logins, "commits": commits[w], "reviews": reviews[w], "active": w in active}
+            for w in sorted(people, key=lambda w: (-(commits[w] + reviews[w]), w))[:6]
+        ]
+        if item["kind"] in ("unassigned", "reviewer") and not item["requested"]:
+            issue_authors = {i["author"] for i in item["issues"]}
+            item["suggested"] = suggest(item["author"], maintainers, active, commits, reviews, issue_authors, load)
+
+    return {
+        "repo": args.repo,
+        "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "viewer": viewer(),
+        "maintainers": sorted(maintainers),
+        "advisoryChecks": sorted(ADVISORY_CHECKS),
+        "pulls": items,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--repo", default="kubefleet-dev/kubefleet")
+    parser.add_argument("--checkout", default=os.path.join(HERE, "..", ".."), help="local clone, read for the file history")
+    parser.add_argument("--ref", default="origin/main", help="ref to read the file history from")
+    parser.add_argument("--out", default=HERE, help="folder to write data.json and data.js to")
+    args = parser.parse_args()
+
+    data = build(args)
+    text = json.dumps(data, indent=1)
+    os.makedirs(args.out, exist_ok=True)
+    with open(os.path.join(args.out, "data.json"), "w", encoding="utf-8") as f:
+        f.write(text + "\n")
+    # A page opened from disk cannot fetch a file, so the same data is also written as a script.
+    with open(os.path.join(args.out, "data.js"), "w", encoding="utf-8") as f:
+        f.write("window.QUEUE = " + text.replace("</", "<\\/") + ";\n")
+
+    kinds = collections.Counter(p["kind"] for p in data["pulls"] if not p["bot"])
+    print(f"{args.repo}: {len(data['pulls'])} open pull requests ({sum(p['bot'] for p in data['pulls'])} from bots)")
+    for kind in ("unassigned", "reviewer", "author", "blocked", "merge", "draft"):
+        print(f"  {kind:<10} {kinds[kind]}")
+    print("Page: " + os.path.join(HERE, "index.html"))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as err:
+        sys.exit(f"command failed: {' '.join(err.cmd[:4])}\n{err.stderr}")

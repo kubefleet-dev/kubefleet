@@ -1,0 +1,2927 @@
+{
+ "recorded": "2026-12-08",
+ "repo": "kubefleet-dev/kubefleet",
+ "defaultBranch": "main",
+ "pulls": [
+  {
+   "number": 385,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2025-12-18T02:53:06Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "main",
+   "headRefName": "fix-mc",
+   "isCrossRepository": true,
+   "author": {
+    "login": "zhiying-lin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2025-12-22T07:04:32Z",
+       "statusCheckRollup": null
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": []
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReadyForReviewEvent",
+      "createdAt": "2025-12-23T02:27:08Z"
+     }
+    ]
+   }
+  },
+  {
+   "number": 824,
+   "body": "> **Stacked on #823.** Based on `ci/release-orchestrator` so the diff shows only this change; retarget to `main` once #823 merges.",
+   "isDraft": false,
+   "createdAt": "2026-08-13T21:53:06Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "main",
+   "headRefName": "ci/release-signing",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-08-14T06:52:17Z",
+      "author": {
+       "login": "copilot-pull-request-reviewer",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "state": "DISMISSED",
+      "submittedAt": "2026-09-22T22:25:21Z",
+      "author": {
+       "login": "sjwaight",
+       "__typename": "User"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-01T20:10:21Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-08-14T06:52:16Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-08-14T06:52:16Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-08-14T06:52:17Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-08-14T06:52:17Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-08-14T06:52:17Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-08-13T21:53:07Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-08-14T06:48:20Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 867,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2026-09-01T20:55:40Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "main",
+   "headRefName": "fix/msrc-crps-status-disclosure",
+   "isCrossRepository": true,
+   "author": {
+    "login": "weng271190436",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-09-08T18:28:51Z",
+      "author": {
+       "login": "ytimocin",
+       "__typename": "User"
+      }
+     },
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-09-07T03:22:02Z",
+      "author": {
+       "login": "michaelawyu",
+       "__typename": "User"
+      }
+     },
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-09-06T19:55:14Z",
+      "author": {
+       "login": "copilot-pull-request-reviewer",
+       "__typename": "Bot"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-10-07T15:48:49Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "codecov/patch",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": true,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-09-06T19:55:12Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": true,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-09-06T19:55:13Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": true,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-09-06T19:55:13Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": true,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-09-06T19:55:14Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": true,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-09-08T15:13:32Z",
+         "author": {
+          "login": "weng271190436",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": true,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "ytimocin",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-09-08T19:50:47Z",
+         "author": {
+          "login": "weng271190436",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-09-01T20:55:41Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-09-06T19:52:14Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 886,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2026-09-08T15:13:05Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "APPROVED",
+   "baseRefName": "main",
+   "headRefName": "fix/msrc-crps-status-value-redaction",
+   "isCrossRepository": true,
+   "author": {
+    "login": "weng271190436",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-12T14:29:38Z",
+      "author": {
+       "login": "copilot-pull-request-reviewer",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "state": "APPROVED",
+      "submittedAt": "2026-10-12T14:30:00Z",
+      "author": {
+       "login": "michaelawyu",
+       "__typename": "User"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-10-07T15:34:13Z",
+       "statusCheckRollup": {
+        "state": "SUCCESS",
+        "contexts": {
+         "nodes": []
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": []
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-09-08T15:13:06Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-12T14:27:03Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 888,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2026-09-08T20:19:34Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "main",
+   "headRefName": "feat/kubectl-fleet-release-binaries",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "DISMISSED",
+      "submittedAt": "2026-09-22T22:21:44Z",
+      "author": {
+       "login": "sjwaight",
+       "__typename": "User"
+      }
+     },
+     {
+      "state": "DISMISSED",
+      "submittedAt": "2026-10-07T18:32:17Z",
+      "author": {
+       "login": "weng271190436",
+       "__typename": "User"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-01T20:10:38Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          },
+          {
+           "__typename": "CheckRun",
+           "name": "unit-and-integration-tests",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "weng271190436",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-07T18:30:00Z",
+         "author": {
+          "login": "weng271190436",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-09-08T20:19:35Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 894,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2026-09-08T21:25:28Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "main",
+   "headRefName": "docs/agents-md",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "APPROVED",
+      "submittedAt": "2026-11-25T04:05:15Z",
+      "author": {
+       "login": "serbrech",
+       "__typename": "User"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-01T20:10:21Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": []
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-09-08T21:25:29Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 896,
+   "body": "Stacked on #894 (base branch `docs/agents-md`; GitHub retargets to `main` when that merges).",
+   "isDraft": false,
+   "createdAt": "2026-09-08T21:34:22Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "docs/agents-md",
+   "headRefName": "docs/ai-contribution-guidance",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "DISMISSED",
+      "submittedAt": "2026-11-25T04:03:55Z",
+      "author": {
+       "login": "serbrech",
+       "__typename": "User"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-01T20:10:22Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          },
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": []
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-09-08T21:34:23Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 897,
+   "body": "Stacked on #894 (base branch `docs/agents-md`).",
+   "isDraft": false,
+   "createdAt": "2026-09-08T21:45:10Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "APPROVED",
+   "baseRefName": "docs/agents-md",
+   "headRefName": "chore/agent-skills",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "APPROVED",
+      "submittedAt": "2026-11-30T05:43:36Z",
+      "author": {
+       "login": "serbrech",
+       "__typename": "User"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-01T20:10:23Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          },
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": []
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-09-08T21:45:11Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 900,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2026-09-08T21:52:16Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "main",
+   "headRefName": "fix/clusteraffinity-dashed-resource-names",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": [
+     {
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "requestedReviewer": {
+       "__typename": "User",
+       "login": "michaelawyu"
+      }
+     }
+    ]
+   },
+   "latestReviews": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-01T20:16:13Z",
+       "statusCheckRollup": {
+        "state": "SUCCESS",
+        "contexts": {
+         "nodes": []
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": []
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-09-08T21:52:17Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-09-08T22:17:31Z",
+      "requestedReviewer": {
+       "__typename": "User",
+       "login": "michaelawyu"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 930,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2026-09-18T20:25:59Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "CHANGES_REQUESTED",
+   "baseRefName": "main",
+   "headRefName": "docs/security-support-window",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "CHANGES_REQUESTED",
+      "submittedAt": "2026-09-22T22:18:36Z",
+      "author": {
+       "login": "sjwaight",
+       "__typename": "User"
+      }
+     },
+     {
+      "state": "APPROVED",
+      "submittedAt": "2026-10-07T18:32:47Z",
+      "author": {
+       "login": "weng271190436",
+       "__typename": "User"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-01T20:10:19Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "sjwaight",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-09-22T22:18:03Z",
+         "author": {
+          "login": "sjwaight",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-09-18T20:26:00Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 946,
+   "body": "Part of #831. Stacked on #1072, which moves `ClusterClaim` to the `cluster.kubefleet.dev` group; `ClusterProviderClass` is added there. The API half of the cluster claim fulfillment contract \u2014 the companion FEP-0001 amendment (revision #3) is opened in `kubefleet-dev/enhancements` alongside this; reviewing the two together is the intent, since the Go types here are the concrete form of the amendment's sketches.",
+   "isDraft": false,
+   "createdAt": "2026-10-06T20:12:58Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "APPROVED",
+   "baseRefName": "feat/fep0001-cluster-api-group",
+   "headRefName": "feat/fep0001-cluster-provider-class-api",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-12-07T16:29:48Z",
+      "author": {
+       "login": "michaelawyu",
+       "__typename": "User"
+      }
+     },
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-08T16:12:08Z",
+      "author": {
+       "login": "copilot-pull-request-reviewer",
+       "__typename": "Bot"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-02T23:04:49Z",
+       "statusCheckRollup": {
+        "state": "SUCCESS",
+        "contexts": {
+         "nodes": []
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:12:07Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:12:07Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:12:08Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-02T21:23:46Z",
+         "author": {
+          "login": "ytimocin",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-02T21:23:49Z",
+         "author": {
+          "login": "ytimocin",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-02T21:23:53Z",
+         "author": {
+          "login": "ytimocin",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-02T21:23:56Z",
+         "author": {
+          "login": "ytimocin",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-02T21:23:59Z",
+         "author": {
+          "login": "ytimocin",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-02T21:24:02Z",
+         "author": {
+          "login": "ytimocin",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-02T21:24:05Z",
+         "author": {
+          "login": "ytimocin",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-02T21:24:08Z",
+         "author": {
+          "login": "ytimocin",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-02T21:24:11Z",
+         "author": {
+          "login": "ytimocin",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-07T16:10:55Z",
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-07T16:29:48Z",
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-07T16:21:12Z",
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-06T20:12:59Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-08T16:08:07Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     },
+     {
+      "__typename": "ReadyForReviewEvent",
+      "createdAt": "2026-12-02T21:25:20Z"
+     }
+    ]
+   }
+  },
+  {
+   "number": 947,
+   "body": "Part of #832. **Stacked on #949**; the stack is linear (#946 \u2192 #949 \u2192 #947 \u2192 #948 \u2192 #950 \u2192 #951 \u2192 #953) and each PR is one commit. Contract: FEP-0001 revision #3, kubefleet-dev/enhancements#4.",
+   "isDraft": false,
+   "createdAt": "2026-10-06T20:41:45Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "feat/fep0001-claim-approval-vap",
+   "headRefName": "feat/fep0001-fulfiller-framework",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": [
+     {
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-08T16:14:33Z",
+      "author": {
+       "login": "copilot-pull-request-reviewer",
+       "__typename": "Bot"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-02T23:04:49Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "codecov/patch",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:14:32Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:14:33Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:14:33Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-06T20:41:46Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-08T16:08:09Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     },
+     {
+      "__typename": "ReadyForReviewEvent",
+      "createdAt": "2026-12-02T21:25:23Z"
+     }
+    ]
+   }
+  },
+  {
+   "number": 948,
+   "body": "Part of #831 (FEP-0001 cluster claim fulfillment contract). Stacked on #947; the stack is linear (#946 \u2192 #949 \u2192 #947 \u2192 #948 \u2192 #950 \u2192 #951 \u2192 #953) and each PR is one commit.",
+   "isDraft": false,
+   "createdAt": "2026-10-06T21:03:55Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "feat/fep0001-fulfiller-framework",
+   "headRefName": "feat/fep0001-claim-class-resolution",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": [
+     {
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-08T16:14:22Z",
+      "author": {
+       "login": "copilot-pull-request-reviewer",
+       "__typename": "Bot"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-02T23:04:49Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          },
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:14:21Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:14:21Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:14:22Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-06T21:03:56Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-08T16:08:10Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     },
+     {
+      "__typename": "ReadyForReviewEvent",
+      "createdAt": "2026-12-02T21:25:25Z"
+     }
+    ]
+   }
+  },
+  {
+   "number": 949,
+   "body": "Part of #831 (FEP-0001 cluster claim fulfillment contract). Stacked on #946; each PR in the stack is one commit.",
+   "isDraft": false,
+   "createdAt": "2026-10-06T21:21:58Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "feat/fep0001-cluster-provider-class-api",
+   "headRefName": "feat/fep0001-claim-approval-vap",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-12T05:19:36Z",
+      "author": {
+       "login": "michaelawyu",
+       "__typename": "User"
+      }
+     },
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-08T16:11:54Z",
+      "author": {
+       "login": "copilot-pull-request-reviewer",
+       "__typename": "Bot"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-02T23:04:49Z",
+       "statusCheckRollup": {
+        "state": "SUCCESS",
+        "contexts": {
+         "nodes": []
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:11:54Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-06T21:21:59Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-08T16:08:12Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     },
+     {
+      "__typename": "ReadyForReviewEvent",
+      "createdAt": "2026-12-02T21:25:22Z"
+     }
+    ]
+   }
+  },
+  {
+   "number": 950,
+   "body": "Part of #831 (FEP-0001 cluster claim fulfillment contract). Stacked on #948; each PR in the stack is one commit.",
+   "isDraft": false,
+   "createdAt": "2026-10-06T21:55:03Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "feat/fep0001-claim-class-resolution",
+   "headRefName": "feat/fep0001-claim-lifecycle",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": [
+     {
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-08T16:13:40Z",
+      "author": {
+       "login": "copilot-pull-request-reviewer",
+       "__typename": "Bot"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-02T23:04:49Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          },
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:13:39Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:13:39Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-06T21:55:04Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-08T16:08:14Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     },
+     {
+      "__typename": "ReadyForReviewEvent",
+      "createdAt": "2026-12-02T21:25:27Z"
+     }
+    ]
+   }
+  },
+  {
+   "number": 951,
+   "body": "Part of #832 (reference fulfiller + conformance suite) and #833 (Cluster API bridge). Stacked on #950; the stack is linear (#946 \u2192 #949 \u2192 #947 \u2192 #948 \u2192 #950 \u2192 #951 \u2192 #953) and each PR is one commit. The three pieces are bundled because each one's tests run the previous one end to end.",
+   "isDraft": false,
+   "createdAt": "2026-10-06T23:51:40Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "feat/fep0001-claim-lifecycle",
+   "headRefName": "feat/fep0001-reference-fulfiller",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": [
+     {
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-08T16:15:55Z",
+      "author": {
+       "login": "copilot-pull-request-reviewer",
+       "__typename": "Bot"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-02T23:04:49Z",
+       "statusCheckRollup": {
+        "state": "SUCCESS",
+        "contexts": {
+         "nodes": []
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:15:53Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:15:54Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:15:54Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:15:54Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-06T23:51:41Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-08T16:08:16Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     },
+     {
+      "__typename": "ReadyForReviewEvent",
+      "createdAt": "2026-12-02T21:25:28Z"
+     }
+    ]
+   }
+  },
+  {
+   "number": 953,
+   "body": "Part of #834. Stacked on #951; the stack is linear (#946 \u2192 #949 \u2192 #947 \u2192 #948 \u2192 #950 \u2192 #951 \u2192 #953) and each PR is one commit. The hub agent already runs the placement policy controllers on main; this PR adds the fleet-wide claim limit and a kind e2e for claim fulfillment.",
+   "isDraft": false,
+   "createdAt": "2026-10-07T06:04:03Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "feat/fep0001-reference-fulfiller",
+   "headRefName": "feat/fep0001-integration",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": [
+     {
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-10-08T16:13:45Z",
+      "author": {
+       "login": "copilot-pull-request-reviewer",
+       "__typename": "Bot"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-02T23:04:49Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          },
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          },
+          {
+           "__typename": "CheckRun",
+           "name": "unit-and-integration-tests",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:13:44Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:13:44Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-10-08T16:13:45Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-07T06:04:04Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-08T16:08:18Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     },
+     {
+      "__typename": "ReadyForReviewEvent",
+      "createdAt": "2026-12-02T21:25:30Z"
+     }
+    ]
+   }
+  },
+  {
+   "number": 954,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2026-10-07T08:11:15Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "CHANGES_REQUESTED",
+   "baseRefName": "main",
+   "headRefName": "fix/hub-leader-election-id",
+   "isCrossRepository": true,
+   "author": {
+    "login": "aarvnd",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": [
+     {
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-11-02T18:15:23Z",
+      "author": {
+       "login": "copilot-pull-request-reviewer",
+       "__typename": "Bot"
+      }
+     },
+     {
+      "state": "CHANGES_REQUESTED",
+      "submittedAt": "2026-10-12T00:51:26Z",
+      "author": {
+       "login": "sjwaight",
+       "__typename": "User"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-10-12T20:53:49Z",
+       "statusCheckRollup": {
+        "state": "SUCCESS",
+        "contexts": {
+         "nodes": []
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-11-02T18:15:23Z",
+         "author": {
+          "login": "copilot-pull-request-reviewer",
+          "__typename": "Bot"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReadyForReviewEvent",
+      "createdAt": "2026-10-14T05:34:49Z"
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-14T05:34:50Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-10-14T05:34:50Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-11-02T18:12:47Z",
+      "requestedReviewer": {
+       "__typename": "Bot"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 1053,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2026-11-12T07:56:38Z",
+   "mergeable": "CONFLICTING",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "main",
+   "headRefName": "feat/656-index-override-snapshots-by-placement",
+   "isCrossRepository": true,
+   "author": {
+    "login": "NopeCharon",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": [
+     {
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   },
+   "latestReviews": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-11-12T07:56:26Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "codecov/patch",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": []
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-11-12T07:56:39Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 1072,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2026-12-02T21:22:27Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "main",
+   "headRefName": "feat/fep0001-cluster-api-group",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": [
+     {
+      "state": "COMMENTED",
+      "submittedAt": "2026-12-07T16:00:44Z",
+      "author": {
+       "login": "michaelawyu",
+       "__typename": "User"
+      }
+     }
+    ]
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-02T23:04:49Z",
+       "statusCheckRollup": {
+        "state": "SUCCESS",
+        "contexts": {
+         "nodes": []
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": [
+     {
+      "isResolved": false,
+      "isOutdated": true,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-07T15:54:41Z",
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-07T15:55:42Z",
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "isResolved": false,
+      "isOutdated": false,
+      "opener": {
+       "nodes": [
+        {
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      },
+      "latest": {
+       "nodes": [
+        {
+         "createdAt": "2026-12-07T16:00:30Z",
+         "author": {
+          "login": "michaelawyu",
+          "__typename": "User"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReadyForReviewEvent",
+      "createdAt": "2026-12-02T21:25:18Z"
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-12-02T21:25:19Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 1083,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2026-12-07T22:30:28Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "main",
+   "headRefName": "copilot/fix-address-trivy-cves-2026-w50",
+   "isCrossRepository": false,
+   "author": {
+    "login": "britaniar",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": [
+     {
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   },
+   "latestReviews": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-07T23:20:06Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "unit-and-integration-tests",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": []
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReadyForReviewEvent",
+      "createdAt": "2026-12-08T00:01:17Z"
+     },
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-12-08T00:01:18Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 1087,
+   "body": "",
+   "isDraft": false,
+   "createdAt": "2026-12-07T23:32:35Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "main",
+   "headRefName": "feat/updaterun-unmatched-cluster-policy",
+   "isCrossRepository": false,
+   "author": {
+    "login": "ytimocin",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": [
+     {
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   },
+   "latestReviews": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-07T23:59:16Z",
+       "statusCheckRollup": {
+        "state": "SUCCESS",
+        "contexts": {
+         "nodes": []
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": []
+   },
+   "timelineItems": {
+    "nodes": [
+     {
+      "__typename": "ReviewRequestedEvent",
+      "createdAt": "2026-12-07T23:32:36Z",
+      "requestedReviewer": {
+       "__typename": "Team",
+       "slug": "kubefleet-maintainers"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "number": 1088,
+   "body": "",
+   "isDraft": true,
+   "createdAt": "2026-12-07T23:33:51Z",
+   "mergeable": "MERGEABLE",
+   "reviewDecision": "REVIEW_REQUIRED",
+   "baseRefName": "main",
+   "headRefName": "britaniar-kubefleet-duty-buddy",
+   "isCrossRepository": false,
+   "author": {
+    "login": "britaniar",
+    "__typename": "User"
+   },
+   "reviewRequests": {
+    "nodes": []
+   },
+   "latestReviews": {
+    "nodes": []
+   },
+   "commits": {
+    "nodes": [
+     {
+      "commit": {
+       "committedDate": "2026-12-08T00:12:49Z",
+       "statusCheckRollup": {
+        "state": "FAILURE",
+        "contexts": {
+         "nodes": [
+          {
+           "__typename": "CheckRun",
+           "name": "markdown-link-check",
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     }
+    ]
+   },
+   "reviewThreads": {
+    "nodes": []
+   },
+   "timelineItems": {
+    "nodes": []
+   }
+  }
+ ]
+}

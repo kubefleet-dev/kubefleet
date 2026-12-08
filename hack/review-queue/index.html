@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review queue</title>
+<style>
+  :root {
+    --bg: #ffffff; --panel: #ffffff; --soft: #f6f8fa; --text: #1a1f36; --sub: #3c4257; --muted: #697386; --line: #e3e8ee; --line2: #ebeef1;
+    --accent: #5469d4; --accent-soft: #f0f2ff; --focus: #5469d4;
+    --blue: #0055bc; --blue-bg: #d6ecff; --amber: #983705; --amber-bg: #fcedb9;
+    --red: #b3093c; --red-bg: #ffe0ec; --green: #05690d; --green-bg: #d7f7c2; --grey: #545969; --grey-bg: #ebeef1; --purple: #5e2fc0; --purple-bg: #ece6fd;
+    --shadow: 0 0 0 1px rgba(48, 49, 61, .08), 0 2px 5px rgba(48, 49, 61, .06), 0 1px 1.5px rgba(0, 0, 0, .05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1218; --panel: #161a22; --soft: #1b2029; --text: #eceff4; --sub: #c9d0da; --muted: #8b95a5; --line: #2a303b; --line2: #232933;
+      --accent: #8f9ef5; --accent-soft: #1d2340; --focus: #8f9ef5;
+      --blue: #8cc6ff; --blue-bg: #0f2f52; --amber: #f5c26b; --amber-bg: #40300c;
+      --red: #ff9db9; --red-bg: #4a1428; --green: #84e08a; --green-bg: #123a17; --grey: #b3bcc8; --grey-bg: #262c36; --purple: #c4b1ff; --purple-bg: #2c2152;
+      --shadow: 0 0 0 1px var(--line);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-padding-top: 120px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { color: var(--text); }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+  .wrap { max-width: 1440px; margin: 0 auto; padding: 0 28px; }
+  .muted { color: var(--muted); }
+
+  header.top { padding: 28px 0 18px; }
+  header.top .wrap { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 26px; font-weight: 700; margin: 0; letter-spacing: -.02em; }
+  h1 span { font-weight: 400; color: var(--muted); font-size: 14px; margin-left: 10px; letter-spacing: 0; }
+  .built { color: var(--muted); font-size: 12.5px; }
+  .iam { font-size: 13px; color: var(--muted); display: inline-flex; gap: 8px; align-items: center; }
+  select, input[type=search] { font: inherit; font-size: 13px; height: 30px; border: 0; border-radius: 6px; background: var(--panel); color: var(--text); padding: 0 8px; box-shadow: var(--shadow); }
+  select { cursor: pointer; font-weight: 500; }
+
+  /* Waiting on you */
+  .mine-panel { background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); margin-bottom: 26px; overflow: hidden; }
+  .mine-panel > h2 { font-size: 15px; font-weight: 600; margin: 0; padding: 14px 18px; display: flex; align-items: center; gap: 10px; }
+  .mine-panel > h2::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  .mine-panel.clear > h2::before { background: var(--green); box-shadow: 0 0 0 4px var(--green-bg); }
+  .mine-panel > h2 small { font-weight: 400; font-size: 13px; color: var(--muted); }
+  .mine-panel.ask { padding: 14px 18px; font-size: 13.5px; color: var(--sub); background: var(--accent-soft); box-shadow: none; }
+  .group { border-top: 1px solid var(--line2); padding: 10px 0 8px; }
+  .group h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 18px 4px; font-weight: 600; }
+  .mini { display: grid; grid-template-columns: 52px 1fr auto; gap: 0 8px; padding: 5px 18px; font-size: 13.5px; align-items: baseline; }
+  .mini:hover { background: var(--soft); }
+  .mini .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .mini .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } .mini .t a { color: var(--text); font-weight: 500; }
+  .mini .t a:hover { color: var(--accent); }
+  .mini .t span { color: var(--muted); }
+  .mini .w, .waited { white-space: nowrap; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .w1 { color: var(--amber) !important; } .w2 { color: var(--red) !important; font-weight: 600; }
+  .rest summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--accent); padding: 4px 18px 4px 78px; list-style: none; }
+  .rest summary::-webkit-details-marker { display: none; }
+  .rest[open] summary { display: none; }
+  .also { border-top: 1px solid var(--line2); padding: 10px 18px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 20px; background: var(--soft); }
+  .also button { font: inherit; font-weight: 500; background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; }
+  .also button:hover { color: var(--text); }
+
+  /* Tabs and controls */
+  .bar { position: sticky; top: 0; z-index: 5; background: var(--bg); padding-top: 6px; }
+  .tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .tab { font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; background: none; border: 0; padding: 10px 0 11px; color: var(--muted);
+         border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; display: inline-flex; gap: 7px; align-items: center; }
+  .tab:hover { color: var(--text); }
+  .tab b { font-weight: 500; font-size: 12px; background: var(--grey-bg); color: var(--grey); border-radius: 10px; padding: 0 7px; font-variant-numeric: tabular-nums; }
+  .tab[aria-pressed=true] { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab[aria-pressed=true] b { background: var(--accent-soft); color: var(--accent); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 0 0; }
+  .controls input[type=search] { flex: 1 1 240px; min-width: 180px; max-width: 360px; }
+  .controls label.sel { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .toggles { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; align-items: center; }
+  .tog { font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px dashed #c0c8d2; background: none; color: var(--muted); }
+  .tog:hover { color: var(--text); border-color: var(--muted); }
+  .tog[aria-pressed=true] { border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .count { margin-left: auto; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .clear { font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; background: none; border: 0; color: var(--accent); padding: 3px 4px; }
+  #more[hidden] { display: none; }
+  .bar .pad { height: 12px; }
+
+  /* Table */
+  .table { margin-top: 2px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 190px 230px 80px 20px; gap: 0 16px; align-items: center; }
+  .thead { padding: 9px 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border-bottom: 1px solid var(--line); }
+  .thead .r { text-align: right; }
+  .pr { border-bottom: 1px solid var(--line2); }
+  .pr > .main { padding: 11px 12px; cursor: pointer; border-radius: 6px; }
+  .pr > .main:hover { background: var(--soft); }
+  .pr.mine > .main { box-shadow: inset 3px 0 0 var(--accent); }
+  .pr h2 { font-size: 14px; margin: 0; font-weight: 500; line-height: 1.4; display: flex; align-items: baseline; min-width: 0; }
+  .pr h2 a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .pr h2 .num, .pr h2 .you { flex: none; }
+  .next { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pr h2 a { color: var(--text); } .pr h2 a:hover { color: var(--accent); }
+  .pr h2 .num { color: var(--muted); font-weight: 400; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  .next { font-size: 13px; color: var(--muted); margin-top: 1px; overflow-wrap: anywhere; }
+  .you { font-size: 11px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 1px 6px; margin-left: 8px; white-space: nowrap; vertical-align: 1px; }
+  .c-author { font-size: 13px; color: var(--sub); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c-author a { color: var(--sub); }
+  .pill { display: inline-block; font-size: 12px; font-weight: 500; padding: 1px 7px; border-radius: 4px; color: var(--tone); background: var(--tone-bg); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  .t-unassigned { --tone: var(--amber); --tone-bg: var(--amber-bg); } .t-reviewer { --tone: var(--blue); --tone-bg: var(--blue-bg); }
+  .t-author { --tone: var(--red); --tone-bg: var(--red-bg); } .t-merge { --tone: var(--green); --tone-bg: var(--green-bg); }
+  .t-draft { --tone: var(--grey); --tone-bg: var(--grey-bg); }
+  .t-blocked { --tone: var(--purple); --tone-bg: var(--purple-bg); }
+  .tab.sep-left { margin-left: auto; }
+
+  /* Stacks drawn as a ladder: the rung at the top merges first. */
+  .stack { margin: 18px 0 26px; border-radius: 10px; box-shadow: var(--shadow); background: var(--panel); overflow: hidden; }
+  .stack > header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+  .stack > header h3 { margin: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 100%; }
+  .stack > header span { font-size: 13px; color: var(--muted); }
+  .ladder { list-style: none; margin: 0; padding: 10px 18px 12px; }
+  .rung { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr) 190px 230px 80px; gap: 0 14px; align-items: center;
+          padding: 7px 0 7px calc(var(--d) * 26px); }
+  .rung::before { content: ""; position: absolute; left: calc(var(--d) * 26px + 12px); top: 0; bottom: 0; width: 2px; background: var(--line); }
+  .rung:first-child::before { top: 50%; } .rung.last::before { bottom: 50%; }
+  .rung .step { position: relative; z-index: 1; width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+                font-size: 12px; font-weight: 600; background: var(--panel); color: var(--tone); box-shadow: 0 0 0 2px var(--tone); }
+  .rung.first .step { background: var(--tone); color: var(--panel); }
+  .rung .t { min-width: 0; font-size: 13.5px; }
+  .rung .t .line { display: flex; align-items: baseline; min-width: 0; }
+  .rung .t .line a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .rung .t .line .num, .rung .t .line .you { flex: none; }
+  .rung .t small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rung .t a { color: var(--text); font-weight: 500; } .rung .t a:hover { color: var(--accent); }
+  .rung .t small { display: block; color: var(--muted); font-size: 12.5px; }
+  .rung .num { color: var(--muted); margin-left: 6px; }
+  .rung .c-wait { text-align: right; }
+  .path { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .path a, .path b { font-size: 12.5px; padding: 0 6px; border-radius: 4px; background: var(--tone-bg); color: var(--tone); }
+  .path b { box-shadow: 0 0 0 1px var(--tone); }
+  .path i { font-style: normal; color: var(--muted); font-size: 11px; }
+  @media (max-width: 820px) { .rung { grid-template-columns: 26px minmax(0, 1fr) auto; } .rung .c-author, .rung .c-state { display: none; } }
+  .c-wait { text-align: right; }
+  .chev { color: var(--muted); font-size: 11px; transition: transform .15s; text-align: center; }
+  .pr.open .chev, body.expand .chev { transform: rotate(90deg); }
+
+  dl { display: none; grid-template-columns: 130px 1fr; gap: 9px 16px; margin: 0 12px 14px; padding: 14px 16px; font-size: 13px; background: var(--soft); border-radius: 8px; }
+  .pr.open dl, body.expand .pr dl { display: grid; }
+  dt { color: var(--muted); }
+  dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--sub); }
+  .who { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; vertical-align: middle; }
+  .av { width: 18px; height: 18px; border-radius: 50%; background: var(--grey-bg); flex: none; object-fit: cover; }
+  .av.txt { display: inline-flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 700; color: var(--grey); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--panel); border-radius: 12px; padding: 2px 9px 2px 3px; margin: 0 6px 5px 0; font-size: 12.5px; white-space: nowrap; box-shadow: 0 0 0 1px var(--line); }
+  .chip a { color: var(--text); font-weight: 500; }
+  .chip.pick { box-shadow: 0 0 0 1px var(--accent); background: var(--accent-soft); }
+  .chip.quiet { opacity: .55; }
+  .chip small { color: var(--muted); font-size: 12px; }
+  .chip .star { color: var(--accent); font-size: 11px; font-weight: 600; }
+  .ok { color: var(--green); font-weight: 500; } .bad { color: var(--red); font-weight: 500; } .wait { color: var(--amber); font-weight: 500; }
+  .sep { color: var(--line); margin: 0 8px; }
+  code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--panel); box-shadow: 0 0 0 1px var(--line); border-radius: 4px; padding: 1px 6px; margin-right: 5px; color: var(--sub); }
+  .empty { padding: 56px 0; color: var(--muted); text-align: center; }
+
+  .pager { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 14px 12px 0; }
+  .pager .nums { display: flex; gap: 6px; }
+  .pager button { font: inherit; font-size: 13px; font-weight: 500; min-width: 30px; height: 28px; padding: 0 9px; border-radius: 6px; border: 0; background: var(--panel); color: var(--sub); cursor: pointer; box-shadow: var(--shadow); }
+  .pager button:hover:not(:disabled) { color: var(--text); background: var(--soft); }
+  .pager button:disabled { opacity: .45; cursor: default; }
+  .pager button[aria-current=page] { background: var(--accent); color: #fff; box-shadow: none; }
+  .pager span { font-size: 13px; color: var(--muted); }
+  footer { font-size: 12.5px; color: var(--muted); padding: 30px 0 64px; line-height: 1.7; }
+  kbd { font: inherit; font-size: 11.5px; box-shadow: 0 0 0 1px var(--line), 0 1px 0 1px var(--line); border-radius: 4px; padding: 0 5px; background: var(--panel); }
+
+  @media (max-width: 820px) {
+    .cols { grid-template-columns: minmax(0, 1fr) auto 16px; }
+    .thead, .c-author { display: none; }
+    .c-state { grid-column: 1; grid-row: 2; margin-top: 6px; }
+    .c-wait { grid-column: 2; grid-row: 1; } .chev { grid-column: 3; grid-row: 1; }
+    dl { grid-template-columns: 1fr; gap: 0; } dt { margin-top: 8px; }
+    .bar { position: static; }
+  }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <h1>Review queue<span id="repo"></span></h1>
+  <div><label class="iam">You are <select id="me"></select></label> <span class="built" id="built" style="margin-left:12px"></span></div>
+</div></header>
+
+<div class="wrap"><div id="mine"></div></div>
+
+<div class="bar" id="bar"><div class="wrap">
+  <div class="tabs" id="tiles" role="group" aria-label="Filter by state"></div>
+  <div class="controls">
+    <input type="search" id="q" placeholder="Search title, person, issue or path   ( / )" aria-label="Search">
+    <label class="sel">Sort <select id="sort">
+      <option value="newest">Newest first</option>
+      <option value="oldest">Oldest first</option>
+      <option value="wait">Longest wait</option>
+      <option value="updated">Recently updated</option>
+      <option value="quiet">Least recently updated</option>
+      <option value="small">Smallest change</option>
+      <option value="large">Largest change</option>
+    </select></label>
+    <button class="tog" id="moreBtn" aria-expanded="false">Filters</button>
+    <button class="tog" data-t="expand">Show all details</button>
+    <button class="clear" id="clear" hidden>Clear filters</button>
+    <span class="count" id="count"></span>
+  </div>
+  <div id="more" hidden>
+    <div class="controls">
+      <label class="sel">Person <select id="person"></select></label>
+      <select id="role" aria-label="Role of the person" hidden>
+        <option value="any">in any role</option>
+        <option value="waiting">it waits on them</option>
+        <option value="author">they opened it</option>
+        <option value="suggested">they are suggested</option>
+      </select>
+      <label class="sel">Area <select id="area"></select></label>
+    </div>
+    <div class="toggles">
+      <button class="tog" data-t="stale">Waiting over 7 days</button>
+      <button class="tog" data-t="failing">Failing checks</button>
+      <button class="tog" data-t="noissue">No linked issue</button>
+      <button class="tog" data-t="external">From non-maintainers</button>
+      <button class="tog" data-t="bots">Include bots</button>
+    </div>
+  </div>
+  <div class="pad"></div>
+</div></div>
+
+<div class="wrap">
+  <div id="out"></div>
+  <nav class="pager" id="pager" aria-label="Pages"></nav>
+  <footer>
+    <b>Knows these files</b> lists who committed to the changed files in the last 12 months and who reviewed recently merged changes to them.
+    A name marked <span class="chip pick" style="margin:0;padding-left:9px"><span class="star">★</span> suggested</span> is a suggested reviewer. Nobody is asked automatically.
+    Faded names have had no recent activity in the repository.<br>
+    Click a pull request to open its details. Keys: <kbd>/</kbd> search · <kbd>Esc</kbd> clear the search. The address bar keeps the current view, so a link to it can be shared.
+  </footer>
+</div>
+
+<script src="data.js"></script>
+<script>
+(function () {
+  var data = window.QUEUE, out = document.getElementById("out");
+  if (!data) { out.innerHTML = '<p class="empty">No data yet. Run <code>python3 build.py</code> first.</p>'; return; }
+  var $ = function (id) { return document.getElementById(id); };
+  var maintainers = {}; data.maintainers.forEach(function (m) { maintainers[m.toLowerCase()] = true; });
+
+  var KINDS = [["all", "All"], ["unassigned", "Needs a reviewer"], ["reviewer", "Waiting on a reviewer"],
+               ["author", "Waiting on the author"], ["blocked", "Blocked"], ["merge", "Ready to merge"], ["draft", "Drafts"]];
+  var DEFAULTS = { kind: "all", q: "", person: "", role: "any", area: "", sort: "newest",
+                   stale: false, failing: false, noissue: false, external: false, bots: false, expand: false, page: "1" };
+  var PAGE = 10;
+  var linked = new URLSearchParams(location.hash.slice(1)).get("me");
+  if (linked) { localStorage.setItem("review-queue-me", linked.toLowerCase()); }
+  var me = (localStorage.getItem("review-queue-me") || data.viewer || "").toLowerCase();
+  var state = Object.assign({}, DEFAULTS);
+
+  // The view lives in the address bar so it survives a reload and can be shared.
+  function readHash() {
+    new URLSearchParams(location.hash.slice(1)).forEach(function (v, k) {
+      if (k in DEFAULTS) { state[k] = typeof DEFAULTS[k] === "boolean" ? v === "1" : v; }
+    });
+  }
+  function writeHash() {
+    var p = new URLSearchParams();
+    Object.keys(DEFAULTS).forEach(function (k) {
+      if (state[k] !== DEFAULTS[k]) { p.set(k, typeof DEFAULTS[k] === "boolean" ? "1" : state[k]); }
+    });
+    history.replaceState(null, "", p.toString() ? "#" + p.toString() : location.pathname + location.search);
+  }
+
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  function daysSince(iso) { return (Date.now() - Date.parse(iso)) / 864e5; }
+  function ago(iso) {
+    var d = daysSince(iso);
+    if (d < 1) { return Math.max(1, Math.round(d * 24)) + " h"; }
+    if (d < 60) { return Math.round(d) + " d"; }
+    return Math.round(d / 30) + " mo";
+  }
+  function avatar(who, isLogin) {
+    if (isLogin) { return '<img class="av" loading="lazy" alt="" src="https://github.com/' + encodeURIComponent(who) + '.png?size=40">'; }
+    var initials = who.split(/\s+/).map(function (w) { return w[0]; }).join("").slice(0, 2).toUpperCase();
+    return '<span class="av txt">' + esc(initials) + "</span>";
+  }
+  function user(login) { return '<span class="who">' + avatar(login, true) + '<a href="https://github.com/' + esc(login) + '">' + esc(login) + "</a></span>"; }
+  function kindOf(p) { return p.kind === "reviewer" && !p.who.length ? "unassigned" : p.kind; }
+  function size(p) { return p.additions + p.deletions; }
+
+  var byNumber = {}; data.pulls.forEach(function (p) { byNumber[p.number] = p; });
+  // The bottom of a stack: the pull request that has to merge first.
+  function rootOf(p) {
+    var seen = {};
+    while (p.blockedBy.length && byNumber[p.blockedBy[0]] && !seen[p.number]) { seen[p.number] = true; p = byNumber[p.blockedBy[0]]; }
+    return p;
+  }
+  function roots(list) {
+    var found = {};
+    list.forEach(function (p) { if (p.blocks.length || p.blockedBy.length) { var r = rootOf(p); found[r.number] = r; } });
+    return Object.keys(found).map(function (n) { return found[n]; }).sort(function (a, b) { return Date.parse(a.createdAt) - Date.parse(b.createdAt); });
+  }
+  // Walks a stack from the bottom up. Returns [{p, depth}] in merge order.
+  function climb(root) {
+    var out = [], seen = {};
+    (function walk(p, depth) {
+      if (seen[p.number]) { return; }
+      seen[p.number] = true; out.push({ p: p, depth: depth });
+      // A straight chain stays in one column. Only a fork moves its branches to the right.
+      var kids = p.blocks.map(function (n) { return byNumber[n]; }).filter(Boolean);
+      kids.forEach(function (c) { walk(c, depth + (kids.length > 1 ? 1 : 0)); });
+    })(root, 0);
+    return out;
+  }
+  function stackPath(p) {
+    var chain = [], cur = p, seen = {};
+    while (cur && !seen[cur.number]) { seen[cur.number] = true; chain.unshift(cur); cur = cur.blockedBy.length ? byNumber[cur.blockedBy[0]] : null; }
+    var above = climb(p).length - 1;
+    return '<span class="path t-blocked">' + chain.map(function (x) {
+      return x === p ? "<b>#" + x.number + "</b>" : '<a href="#pr-' + x.number + '" data-jump="' + x.number + '">#' + x.number + "</a>";
+    }).join("<i>→</i>") + (above ? "<i>→ " + above + " more on top</i>" : "") + "</span>";
+  }
+
+  function pillText(p) {
+    var k = kindOf(p);
+    return k === "reviewer" ? "Waiting on " + p.who.join(", ") : k === "unassigned" ? "Needs a reviewer"
+      : k === "author" ? "Waiting on the author" : k === "merge" ? "Ready to merge"
+      : k === "blocked" ? "Blocked by " + p.blockedBy.map(function (n) { return "#" + n; }).join(", ") : "Draft";
+  }
+  function nextStep(p) {
+    var k = kindOf(p);
+    if (k === "unassigned") { return p.suggested.length ? "Ask " + esc(p.suggested.join(" or ")) + " for a review" : "Ask someone for a review"; }
+    if (k === "reviewer") { return esc(p.reason); }
+    if (k === "author") { return esc(p.reason); }
+    if (k === "merge") { return esc(p.reason) + ". Any maintainer can merge."; }
+    if (k === "blocked") {
+      var r = rootOf(p);
+      return "Merges after #" + p.blockedBy.join(", #") + (r !== p && kindOf(r) !== "blocked" ? ". The bottom of the stack, #" + r.number + ", is " + esc(pillText(r).toLowerCase()) : "");
+    }
+    return "Still in progress";
+  }
+  function haystack(p) {
+    return [p.number, p.title, p.author, p.reason, p.who.join(" "), p.areas.join(" "), p.labels.join(" "),
+      p.issues.map(function (i) { return i.number + " " + i.title + " " + i.author; }).join(" "),
+      p.touched.map(function (t) { return t.who; }).join(" "), p.requested.join(" "),
+      p.reviewed.map(function (r) { return r.login; }).join(" ")].join(" ").toLowerCase();
+  }
+  function involves(p, who, role) {
+    var is = function (x) { return x.toLowerCase() === who; }, has = function (l) { return l.some(is); };
+    var waiting = kindOf(p) === "author" || kindOf(p) === "draft" ? is(p.author) : kindOf(p) === "blocked" ? false : has(p.who);
+    if (role === "waiting") { return waiting; }
+    if (role === "author") { return is(p.author); }
+    if (role === "suggested") { return has(p.suggested); }
+    return waiting || is(p.author) || has(p.requested) || has(p.suggested) || has(p.reviewed.map(function (r) { return r.login; })) ||
+      has(p.issues.map(function (i) { return i.author; }));
+  }
+
+  function issueRow(p) {
+    if (!p.issues.length) { return '<span class="muted">No linked issue</span>'; }
+    return p.issues.map(function (i) {
+      return '<a href="' + esc(i.url) + '">#' + i.number + "</a> " + esc(i.title) + ' <span class="muted">· filed by</span> ' + user(i.author);
+    }).join("<br>");
+  }
+  function reviewRow(p) {
+    var words = { APPROVED: ["approved", "ok"], CHANGES_REQUESTED: ["requested changes", "bad"], COMMENTED: ["commented", "muted"], DISMISSED: ["dismissed", "muted"] };
+    var parts = p.reviewed.map(function (r) {
+      var w = words[r.state] || [r.state.toLowerCase(), "muted"];
+      return user(r.login) + ' <span class="' + w[1] + '">' + w[0] + "</span>";
+    });
+    p.requested.forEach(function (l) { parts.push(user(l) + ' <span class="wait">asked, no review yet</span>'); });
+    p.teams.forEach(function (t) { parts.push('<span class="muted">team ' + esc(t) + " asked</span>"); });
+    return parts.length ? parts.join('<span class="sep">|</span>') : '<span class="muted">Nobody asked</span>';
+  }
+  function touchedRow(p) {
+    if (!p.touched.length) { return '<span class="muted">No recent history for these files</span>'; }
+    return p.touched.map(function (t) {
+      var bits = [];
+      if (t.commits) { bits.push(t.commits + " commit" + (t.commits === 1 ? "" : "s")); }
+      if (t.reviews) { bits.push(t.reviews + " review" + (t.reviews === 1 ? "" : "s")); }
+      var pick = p.suggested.indexOf(t.who) >= 0;
+      return '<span class="chip' + (pick ? " pick" : "") + (t.active ? "" : " quiet") + '"' + (pick ? ' title="Suggested reviewer"' : "") + ">" +
+        avatar(t.who, t.login) + (t.login ? '<a href="https://github.com/' + esc(t.who) + '">' + esc(t.who) + "</a>" : esc(t.who)) +
+        " <small>" + bits.join(", ") + "</small>" + (pick ? '<span class="star">★</span>' : "") + "</span>";
+    }).join("");
+  }
+  function checksRow(p) {
+    var codes = function (l) { return l.map(function (c) { return "<code>" + esc(c) + "</code>"; }).join(""); };
+    var main = p.failing.length ? '<span class="bad">Failing</span> ' + codes(p.failing)
+      : p.checks === "PENDING" || p.checks === "EXPECTED" ? '<span class="wait">Running</span>'
+      : p.checks ? '<span class="ok">Passing</span>' : '<span class="muted">None</span>';
+    return main + (p.advisory.length ? '<br><span class="muted">Also failing, not blocking:</span> ' + codes(p.advisory) : "");
+  }
+  function card(p) {
+    var k = kindOf(p), d = daysSince(p.since), mine = me && involves(p, me, "waiting") && k !== "draft";
+    var areas = p.areas.map(function (a) { return "<code>" + esc(a) + "</code>"; }).join("");
+    return '<article class="pr t-' + k + (mine ? " mine" : "") + '" id="pr-' + p.number + '"><div class="main cols">' +
+      '<div style="min-width:0"><h2><a href="' + esc(p.url) + '" title="' + esc(p.title) + '">' + esc(p.title) + '</a><span class="num">#' + p.number + "</span>" +
+        (mine ? '<span class="you">You</span>' : "") + '</h2><div class="next">' + nextStep(p) + "</div></div>" +
+      '<div class="c-author">' + user(p.author) + "</div>" +
+      '<div class="c-state"><span class="pill" title="' + esc(pillText(p)) + '">' + esc(pillText(p)) + "</span></div>" +
+      '<div class="c-wait"><span class="waited ' + (d >= 14 ? "w2" : d >= 7 ? "w1" : "") + '" title="In this state since ' + esc(p.since) + '">' + ago(p.since) + "</span></div>" +
+      '<div class="chev" aria-hidden="true">▶</div></div>' +
+      "<dl><dt>Opened</dt><dd>" + ago(p.createdAt) + " ago by " + user(p.author) + ' <span class="muted">· +' + p.additions + " −" + p.deletions + " in " + p.files +
+        " file" + (p.files === 1 ? "" : "s") + (p.base !== "main" ? " · into " + esc(p.base) : "") + "</span></dd>" +
+      (p.blocks.length || p.blockedBy.length ? "<dt>Stack</dt><dd>" + stackPath(p) + "</dd>" : "") +
+      "<dt>Issue</dt><dd>" + issueRow(p) + "</dd>" +
+      "<dt>Reviews</dt><dd>" + reviewRow(p) + "</dd>" +
+      "<dt>Knows these files</dt><dd>" + touchedRow(p) + "</dd>" +
+      "<dt>Changes</dt><dd>" + (areas || '<span class="muted">Generated files or docs only</span>') + "</dd>" +
+      "<dt>Checks</dt><dd>" + checksRow(p) + "</dd></dl></article>";
+  }
+
+  function mini(p, text) {
+    var d = daysSince(p.since);
+    return '<div class="mini"><span class="n">#' + p.number + '</span><span class="t" title="' + esc(p.title) + '"><a href="' + esc(p.url) + '">' + esc(p.title) + "</a> <span>· " + text +
+      '</span></span><span class="w ' + (d >= 14 ? "w2" : d >= 7 ? "w1" : "") + '">' + ago(p.since) + "</span></div>";
+  }
+  // Shows the first rows of a group and folds the rest away.
+  function capped(rows) {
+    if (rows.length <= 4) { return rows.join(""); }
+    return rows.slice(0, 3).join("") + '<details class="rest"><summary>Show ' + (rows.length - 3) + " more</summary>" + rows.slice(3).join("") + "</details>";
+  }
+  function drawMine() {
+    var box = $("mine");
+    if (!me) {
+      box.innerHTML = '<div class="mine-panel ask">Pick your name under <b>You are</b> at the top right. The page then shows what is waiting on you first, and remembers the choice on this computer.</div>';
+      return;
+    }
+    var pulls = data.pulls.filter(function (p) { return !p.bot; }), bySince = function (a, b) { return Date.parse(a.since) - Date.parse(b.since); };
+    var is = function (l) { return l.toLowerCase() === me; };
+    var review = pulls.filter(function (p) { return kindOf(p) === "reviewer" && p.who.some(is); }).sort(bySince);
+    var fix = pulls.filter(function (p) { return kindOf(p) === "author" && is(p.author); }).sort(bySince);
+    var ask = pulls.filter(function (p) { return kindOf(p) === "unassigned" && is(p.author); }).sort(bySince);
+    var total = review.length + fix.length + ask.length;
+    var others = pulls.filter(function (p) { return is(p.author) && kindOf(p) === "reviewer"; }).length;
+    var picks = pulls.filter(function (p) { return p.suggested.some(is); }).length;
+    var ready = maintainers[me] ? pulls.filter(function (p) { return kindOf(p) === "merge"; }).length : 0;
+    var html = '<section class="mine-panel' + (total ? "" : " clear") + '"><h2>' + (total ? "Waiting on you <small>" + total + " pull request" + (total === 1 ? "" : "s") + ", longest wait first</small>"
+      : "Nothing is waiting on you <small>all clear</small>") + "</h2>";
+    if (review.length) { html += '<div class="group"><h3>Reviews you owe (' + review.length + ")</h3>" + capped(review.map(function (p) { return mini(p, esc(p.reason) + ", by " + esc(p.author)); })) + "</div>"; }
+    if (fix.length) { html += '<div class="group"><h3>Your pull requests that need a fix (' + fix.length + ")</h3>" + capped(fix.map(function (p) {
+      var held = climb(p).length - 1;
+      return mini(p, esc(p.reason) + (held ? ' <span class="pill t-blocked">holds back ' + held + "</span>" : ""));
+    })) + "</div>"; }
+    if (ask.length) {
+      html += '<div class="group"><h3>Your pull requests with no reviewer (' + ask.length + ")</h3>" + capped(ask.map(function (p) {
+        return mini(p, p.suggested.length ? "ask " + esc(p.suggested.join(" or ")) : "ask someone to review");
+      })) + "</div>";
+    }
+    var also = [];
+    if (others) { also.push('<button data-view="person=' + me + '&role=author&kind=reviewer">' + others + " of yours wait on a reviewer</button>"); }
+    if (picks) { also.push('<button data-view="person=' + me + '&role=suggested">You are a suggested reviewer on ' + picks + "</button>"); }
+    var stacked = pulls.filter(function (p) { return is(p.author) && kindOf(p) === "blocked"; }).length;
+    if (stacked) { also.push('<button data-view="kind=stacks">' + stacked + " of yours are blocked in a stack</button>"); }
+    if (ready) { also.push('<button data-view="kind=merge">' + ready + " ready to merge</button>"); }
+    if (also.length) { html += '<div class="also">' + also.join("") + "</div>"; }
+    box.innerHTML = html + "</section>";
+  }
+
+  function ladder(root, visible) {
+    var rungs = climb(root), mineCount = 0;
+    var html = rungs.map(function (r, i) {
+      var p = r.p, k = kindOf(p), d = daysSince(p.since), mine = me && involves(p, me, "waiting");
+      if (mine) { mineCount++; }
+      return '<li class="rung t-' + k + (i === 0 ? " first" : "") + (i === rungs.length - 1 ? " last" : "") + '" style="--d:' + r.depth + '">' +
+        '<span class="step" title="' + (i === 0 ? "Merges first" : "Step " + (i + 1)) + '">' + (i + 1) + "</span>" +
+        '<span class="t"><span class="line"><a href="' + esc(p.url) + '" title="' + esc(p.title) + '">' + esc(p.title) + '</a><span class="num">#' + p.number + "</span>" + (mine ? '<span class="you">You</span>' : "") + "</span>" +
+          "<small>" + (k === "blocked" ? "Waits for #" + p.blockedBy.join(", #") : esc(p.reason)) + "</small></span>" +
+        '<span class="c-author">' + user(p.author) + "</span>" +
+        '<span class="c-state"><span class="pill">' + esc(pillText(p)) + "</span></span>" +
+        '<span class="c-wait"><span class="waited ' + (d >= 14 ? "w2" : d >= 7 ? "w1" : "") + '">' + ago(p.since) + "</span></span></li>";
+    }).join("");
+    var authors = {}; rungs.forEach(function (r) { authors[r.p.author] = true; });
+    return '<section class="stack"><header><h3 title="' + esc(root.title) + '">' + esc(root.title) + "</h3><span>" + rungs.length + " pull requests by " + Object.keys(authors).map(esc).join(", ") +
+      " · the top one merges first · bottom of the stack is " + esc(pillText(root).toLowerCase()) + "</span></header>" +
+      '<ol class="ladder">' + html + "</ol></section>";
+  }
+
+  var SORTS = {
+    newest: function (a, b) { return Date.parse(b.createdAt) - Date.parse(a.createdAt); },
+    oldest: function (a, b) { return Date.parse(a.createdAt) - Date.parse(b.createdAt); },
+    wait: function (a, b) { return Date.parse(a.since) - Date.parse(b.since); },
+    updated: function (a, b) { return Date.parse(b.updatedAt) - Date.parse(a.updatedAt); },
+    quiet: function (a, b) { return Date.parse(a.updatedAt) - Date.parse(b.updatedAt); },
+    small: function (a, b) { return size(a) - size(b); },
+    large: function (a, b) { return size(b) - size(a); }
+  };
+
+  function fillSelects() {
+    var people = {}, areas = {};
+    data.pulls.forEach(function (p) {
+      if (p.bot) { return; }
+      [p.author].concat(p.who, p.requested, p.suggested).forEach(function (l) { people[l] = true; });
+      p.areas.forEach(function (a) { var top = a.split("/").slice(0, 2).join("/"); areas[top] = (areas[top] || 0) + 1; });
+    });
+    var isM = function (l) { return maintainers[l.toLowerCase()]; };
+    var names = Object.keys(people).sort(function (a, b) { return (isM(b) ? 1 : 0) - (isM(a) ? 1 : 0) || a.toLowerCase().localeCompare(b.toLowerCase()); });
+    $("person").innerHTML = '<option value="">Anyone</option>' + names.map(function (n) { return '<option value="' + esc(n.toLowerCase()) + '">' + esc(n) + "</option>"; }).join("");
+    $("area").innerHTML = '<option value="">Any</option>' + Object.keys(areas).sort().map(function (a) { return '<option value="' + esc(a) + '">' + esc(a) + " (" + areas[a] + ")</option>"; }).join("");
+  }
+
+  function draw() {
+    var base = data.pulls.filter(function (p) {
+      if (!state.bots && p.bot) { return false; }
+      if (state.q && haystack(p).indexOf(state.q.toLowerCase()) < 0) { return false; }
+      if (state.person && !involves(p, state.person, state.role)) { return false; }
+      if (state.area && !p.areas.some(function (a) { return a.indexOf(state.area) === 0; })) { return false; }
+      if (state.stale && daysSince(p.since) < 7) { return false; }
+      if (state.failing && !p.failing.length) { return false; }
+      if (state.noissue && p.issues.length) { return false; }
+      if (state.external && (p.bot || maintainers[p.author.toLowerCase()])) { return false; }
+      return true;
+    });
+    var counts = { all: base.length };
+    base.forEach(function (p) { var k = kindOf(p); counts[k] = (counts[k] || 0) + 1; });
+    $("tiles").innerHTML = KINDS.map(function (k) {
+      return '<button class="tab" data-kind="' + k[0] + '" aria-pressed="' + (state.kind === k[0]) + '">' + k[1] + "<b>" + (counts[k[0]] || 0) + "</b></button>";
+    }).join("") + '<button class="tab sep-left" data-kind="stacks" aria-pressed="' + (state.kind === "stacks") + '">Stacks<b>' + roots(base).length + "</b></button>";
+    var list = base.filter(function (p) { return state.kind === "all" || kindOf(p) === state.kind; }).sort(SORTS[state.sort] || SORTS.newest);
+    if (state.kind === "stacks") {
+      var rs = roots(base);
+      $("count").textContent = rs.length + " stack" + (rs.length === 1 ? "" : "s");
+      out.innerHTML = rs.length ? rs.map(function (r) { return ladder(r); }).join("") : '<p class="empty">No pull request is stacked on another one.</p>';
+      $("pager").innerHTML = "";
+      syncControls();
+      drawMine();
+      writeHash();
+      return;
+    }
+    syncControls();
+    drawRest(list);
+  }
+  function syncControls() {
+    $("q").value = state.q; $("person").value = state.person; $("role").value = state.role; $("area").value = state.area; $("sort").value = state.sort;
+    $("role").hidden = !state.person;
+    document.querySelectorAll(".tog[data-t]").forEach(function (b) { b.setAttribute("aria-pressed", String(!!state[b.dataset.t])); });
+    document.body.classList.toggle("expand", state.expand);
+    var hidden = ["person", "area", "stale", "failing", "noissue", "external", "bots"].filter(function (k) { return state[k] !== DEFAULTS[k]; }).length;
+    $("moreBtn").textContent = "Filters" + (hidden ? " (" + hidden + ")" : "");
+    if (hidden) { $("more").hidden = false; }
+    $("moreBtn").setAttribute("aria-expanded", String(!$("more").hidden));
+    $("moreBtn").setAttribute("aria-pressed", String(!$("more").hidden));
+    var filtered = Object.keys(DEFAULTS).some(function (k) { return ["sort", "expand", "page"].indexOf(k) < 0 && state[k] !== DEFAULTS[k]; });
+    $("clear").hidden = !filtered;
+  }
+  function drawRest(list) {
+    var pages = Math.max(1, Math.ceil(list.length / PAGE)), page = Math.min(pages, Math.max(1, parseInt(state.page, 10) || 1));
+    state.page = String(page);
+    var from = (page - 1) * PAGE, shown = list.slice(from, from + PAGE);
+    $("count").textContent = list.length + " result" + (list.length === 1 ? "" : "s");
+    out.innerHTML = shown.length ? '<div class="table"><div class="thead cols"><span>Pull request</span><span>Author</span><span>Status</span><span class="r">Waiting</span><span></span></div>' +
+      shown.map(card).join("") + "</div>" : '<p class="empty">No pull request matches these filters.</p>';
+    var pager = "";
+    if (list.length) {
+      pager = "<span>" + (from + 1) + " to " + (from + shown.length) + " of " + list.length + ' results</span><div class="nums">' +
+        '<button data-page="' + (page - 1) + '"' + (page === 1 ? " disabled" : "") + ">Previous</button>";
+      for (var i = 1; i <= pages && pages > 1; i++) { pager += '<button data-page="' + i + '"' + (i === page ? ' aria-current="page"' : "") + ">" + i + "</button>"; }
+      pager += '<button data-page="' + (page + 1) + '"' + (page === pages ? " disabled" : "") + ">Next</button></div>";
+    }
+    $("pager").innerHTML = pager;
+    drawMine();
+    writeHash();
+  }
+
+  $("repo").textContent = data.repo;
+  $("built").textContent = "Built " + new Date(data.generatedAt).toLocaleString();
+  fillSelects();
+  readHash();
+  if (linked) { writeHash(); }
+  $("me").innerHTML = '<option value="">choose…</option>' + $("person").innerHTML.replace('<option value="">Anyone</option>', "");
+  $("me").value = me;
+  $("me").addEventListener("change", function () { me = $("me").value; localStorage.setItem("review-queue-me", me); draw(); });
+  function set(k, v) { state[k] = v; if (k !== "page" && k !== "expand") { state.page = "1"; } draw(); }
+  $("moreBtn").addEventListener("click", function () { $("more").hidden = !$("more").hidden; draw(); });
+  $("pager").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b || b.disabled) { return; }
+    set("page", b.dataset.page); $("bar").scrollIntoView({ block: "start" });
+  });
+  $("mine").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-view]"); if (!b) { return; }
+    state = Object.assign({}, DEFAULTS, { sort: state.sort, expand: state.expand });
+    new URLSearchParams(b.dataset.view).forEach(function (v, k) { state[k] = v; });
+    draw(); $("bar").scrollIntoView({ block: "start" });
+  });
+
+  $("tiles").addEventListener("click", function (e) { var b = e.target.closest("button"); if (b) { set("kind", b.dataset.kind); } });
+  $("q").addEventListener("input", function () { set("q", $("q").value.trim()); $("q").focus(); });
+  ["person", "role", "area", "sort"].forEach(function (id) { $(id).addEventListener("change", function () { set(id, $(id).value); }); });
+  document.querySelectorAll(".tog[data-t]").forEach(function (b) { b.addEventListener("click", function () { set(b.dataset.t, !state[b.dataset.t]); }); });
+  $("clear").addEventListener("click", function () { var keep = { sort: state.sort, expand: state.expand }; state = Object.assign({}, DEFAULTS, keep); $("more").hidden = true; draw(); });
+  out.addEventListener("click", function (e) {
+    var jump = e.target.closest("[data-jump]");
+    if (jump) {
+      e.preventDefault();
+      var n = jump.dataset.jump, target = byNumber[n];
+      state = Object.assign({}, DEFAULTS, { sort: state.sort, expand: state.expand, q: n });
+      draw();
+      var row = document.getElementById("pr-" + n); if (row) { row.classList.add("open"); row.scrollIntoView({ block: "center" }); }
+      return;
+    }
+    if (e.target.closest("a")) { return; }
+    var a = e.target.closest(".pr"); if (a) { a.classList.toggle("open"); }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); $("q").focus(); $("q").select(); }
+    if (e.key === "Escape" && document.activeElement === $("q")) { set("q", ""); $("q").blur(); }
+  });
+  window.addEventListener("hashchange", function () { state = Object.assign({}, DEFAULTS); readHash(); draw(); });
+  draw();
+})();
+</script>
+</body>
+</html>
