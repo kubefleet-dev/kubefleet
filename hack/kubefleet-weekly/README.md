@@ -10,6 +10,23 @@ are required.
 
 The digest is a snapshot of outstanding work, not only activity from the past week.
 
+An **Overview** at the top shows the totals for all open issues (assigned and
+unassigned) and all open PRs (including drafts), followed by their signed net
+changes over the preceding **seven days**. For example, `125 (+5)` means a net
+increase of five open items from recorded state changes, not five newly created items.
+The exact UTC comparison timestamps are included.
+
+Changes are reconstructed from creation times and fully paginated close,
+reopen, and merge history. An item opened and closed during the window has zero
+net effect; reopening an older item increases the count, and merging an older
+open PR decreases it. No previous delivery or stored baseline is required, so
+the first report can include changes. Missing/failed history stops collection
+rather than displaying a fabricated zero. Permanently deleted and transferred
+items are not accounted for: the current repository API cannot reconstruct all
+such historical membership changes. This limitation is shown in the overview.
+GitHub API collection is not an atomic snapshot, so counts can also be affected
+by concurrent repository activity.
+
 | Section | Inclusion rule |
 | --- | --- |
 | Assigned issues needing attention | All open issues with at least one assignee. No inactivity threshold. |
@@ -87,7 +104,9 @@ try {
 }
 ```
 
-`collect` paginates issues, PRs, and fallback reviews. Partial GraphQL responses,
+`collect` paginates issues, PRs, fallback reviews, and recent state-transition
+history, stopping history collection when updates precede the comparison window.
+Partial GraphQL responses,
 missing connections, failed pages, and API errors fail collection instead of
 posting an empty or partial backlog. No Slack credentials are needed for a
 preview. The JSON file contains public GitHub information only.
@@ -107,7 +126,8 @@ summary. From a PR, open that check's **Details**, then the workflow run's
 
 The sample uses fixed, fictional issues, PRs, and usernames passed through the
 same production Slack formatter, including section counts, truncation, and
-overflow links. It does not collect live data, require credentials, or post to
+overflow links. Its overview includes illustrative positive and negative
+seven-day changes. It does not collect live data, require credentials, or post to
 Slack, and works for fork PRs with the existing read-only workflow permissions.
 GitHub approximates the Slack layout; fonts and spacing are not pixel-identical.
 Manual collection still provides the real JSON payload in its Actions summary.

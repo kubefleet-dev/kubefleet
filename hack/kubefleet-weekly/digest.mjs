@@ -35,6 +35,31 @@ const REVIEWS = `query($owner:String!, $name:String!, $number:Int!, $after:Strin
   }
 }`;
 
+function historyQuery(pullRequest, single = false) {
+  const field = pullRequest ? 'pullRequests' : 'issues';
+  const states = pullRequest ? 'OPEN,CLOSED,MERGED' : 'OPEN,CLOSED';
+  const timeline = `timelineItems(first:100, after:${single ? '$after' : 'null'}, since:$since,
+    itemTypes:[CLOSED_EVENT,REOPENED_EVENT${pullRequest ? ',MERGED_EVENT' : ''}]) {
+      nodes {
+        __typename
+        ... on ClosedEvent { createdAt }
+        ... on ReopenedEvent { createdAt }
+        ${pullRequest ? '... on MergedEvent { createdAt }' : ''}
+      }
+      pageInfo { hasNextPage endCursor }
+    }`;
+  return `query($owner:String!, $name:String!, $after:String, $since:DateTime!${single ? ', $number:Int!' : ''}) {
+    repository(owner:$owner, name:$name) {
+      ${single
+        ? `${pullRequest ? 'pullRequest' : 'issue'}(number:$number) { ${timeline} }`
+        : `${field}(first:100, after:$after, states:[${states}], orderBy:{field:UPDATED_AT,direction:DESC}) {
+            nodes { number createdAt updatedAt state ${timeline} }
+            pageInfo { hasNextPage endCursor }
+          }`}
+    }
+  }`;
+}
+
 export async function githubQuery(query, variables, token, fetcher = fetch) {
   if (!token) throw new Error('GH_TOKEN is required to collect GitHub data.');
   let response;
@@ -57,17 +82,23 @@ export async function githubQuery(query, variables, token, fetcher = fetch) {
   return result.data.repository;
 }
 
-async function paginate(query, variables, select, request) {
+function validateConnection(connection) {
+  if (!Array.isArray(connection?.nodes) || connection.nodes.some(node => !node)
+      || typeof connection.pageInfo?.hasNextPage !== 'boolean') {
+    throw new Error('Incomplete GitHub connection; nothing was posted.');
+  }
+}
+
+async function paginate(query, variables, select, request, stop = () => false) {
   const nodes = [];
   const cursors = new Set();
   let after = null;
   do {
     const connection = select(await request(query, { ...variables, after }));
-    if (!Array.isArray(connection?.nodes) || connection.nodes.some(node => !node)
-        || typeof connection.pageInfo?.hasNextPage !== 'boolean') {
-      throw new Error('Incomplete GitHub connection; nothing was posted.');
-    }
-    nodes.push(...connection.nodes);
+    validateConnection(connection);
+    const stopIndex = connection.nodes.findIndex(stop);
+    nodes.push(...(stopIndex < 0 ? connection.nodes : connection.nodes.slice(0, stopIndex)));
+    if (stopIndex >= 0) break;
     if (!connection.pageInfo.hasNextPage) break;
     after = connection.pageInfo.endCursor;
     if (!after || cursors.has(after)) {
@@ -76,6 +107,50 @@ async function paginate(query, variables, select, request) {
     cursors.add(after);
   } while (true);
   return nodes;
+}
+
+function openAt(item, events, time) {
+  if (Date.parse(item.createdAt) > time) return 0;
+  const next = events.find(event => Date.parse(event.createdAt) > time);
+  if (next) return next.__typename === 'ReopenedEvent' ? 0 : 1;
+  if (events.length) return events.at(-1).__typename === 'ReopenedEvent' ? 1 : 0;
+  return item.state === 'OPEN' ? 1 : 0;
+}
+
+export async function collectChanges(request, now) {
+  const until = now.getTime();
+  const since = new Date(until - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const [owner, name] = REPOSITORY.split('/');
+  const variables = { owner, name, since };
+  const changes = {};
+  for (const pullRequest of [false, true]) {
+    const field = pullRequest ? 'pullRequests' : 'issues';
+    const items = await paginate(historyQuery(pullRequest), variables, repo => repo[field], request,
+      item => Date.parse(item.updatedAt) < Date.parse(since));
+    let change = 0;
+    for (const item of items) {
+      if (!Number.isSafeInteger(item.number) || !Number.isFinite(Date.parse(item.createdAt))
+          || !Number.isFinite(Date.parse(item.updatedAt))
+          || !['OPEN', 'CLOSED', ...(pullRequest ? ['MERGED'] : [])].includes(item.state)) {
+        throw new Error('Invalid GitHub history; nothing was posted.');
+      }
+      validateConnection(item.timelineItems);
+      const events = item.timelineItems.pageInfo.hasNextPage
+        ? await paginate(historyQuery(pullRequest, true), { ...variables, number: item.number },
+          repo => repo[pullRequest ? 'pullRequest' : 'issue']?.timelineItems, request)
+        : item.timelineItems.nodes;
+      if (events.some(event => !Number.isFinite(Date.parse(event.createdAt))
+          || !['ClosedEvent', 'ReopenedEvent', ...(pullRequest ? ['MergedEvent'] : [])].includes(event.__typename))) {
+        throw new Error('Invalid GitHub state transition; nothing was posted.');
+      }
+      events.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      // Reconstruct states instead of counting events: a merge may also emit a
+      // close event, and close/reopen cycles must not inflate the net change.
+      change += openAt(item, events, until) - openAt(item, events, Date.parse(since));
+    }
+    changes[field] = change;
+  }
+  return { since, until: now.toISOString(), ...changes };
 }
 
 function validateCount(connection) {
@@ -126,7 +201,13 @@ export async function collectDigest(request, now = new Date()) {
   for (const items of Object.values(sections)) {
     items.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.number - b.number);
   }
-  return { generatedAt: now.toISOString(), sections };
+  const changes = await collectChanges(request, now);
+  return {
+    generatedAt: now.toISOString(),
+    totals: { issues: issues.length, pullRequests: prs.length },
+    changes,
+    sections,
+  };
 }
 
 function escapeSlack(value) {
@@ -157,6 +238,13 @@ function itemLine(item, assigned) {
 }
 
 export function renderDigest(digest) {
+  const { totals, changes } = digest;
+  if (!Number.isFinite(Date.parse(changes?.since)) || !Number.isFinite(Date.parse(changes?.until))
+      || ['issues', 'pullRequests'].some(key => !Number.isSafeInteger(totals?.[key])
+        || !Number.isSafeInteger(changes?.[key]) || totals[key] < 0 || totals[key] - changes[key] < 0)) {
+    throw new Error('Incomplete or inconsistent GitHub overview; nothing was posted.');
+  }
+  const delta = value => value > 0 ? `+${value}` : String(value);
   const sections = [
     ['assigned', 'Assigned issues needing attention', 'is:issue is:open -no:assignee'],
     ['review', 'PRs needing review', 'is:pr is:open draft:false'],
@@ -165,6 +253,11 @@ export function renderDigest(digest) {
   const blocks = [
     { type: 'header', text: { type: 'plain_text', text: 'KubeFleet Weekly', emoji: false } },
     { type: 'section', text: { type: 'mrkdwn', text: `Outstanding work in <https://github.com/${REPOSITORY}|${REPOSITORY}> as of ${digest.generatedAt.slice(0, 10)} (UTC).`, verbatim: true } },
+    { type: 'section', text: {
+      type: 'mrkdwn',
+      text: `*Overview*\nOpen issues: *${totals.issues}* (${delta(changes.issues)} over the last 7 days)\nOpen PRs: *${totals.pullRequests}* (${delta(changes.pullRequests)} over the last 7 days)\nIncludes unassigned issues and draft PRs. Net change uses available creation/close/reopen/merge history; deletions and transfers are not tracked. Comparison: ${changes.since} to ${changes.until}.`,
+      verbatim: true,
+    } },
   ];
   for (const [key, title, query] of sections) {
     const items = digest.sections[key];
@@ -190,7 +283,7 @@ export function renderDigest(digest) {
     elements: [{ type: 'mrkdwn', text: 'Oldest activity first; up to 5 items per section. Approval is not proof of passing checks or mergeability. Maintainers decide whether to merge or close.', verbatim: true }],
   });
   return {
-    text: `KubeFleet Weekly: ${digest.sections.assigned.length} assigned issues, ${digest.sections.review.length} PRs needing review, ${digest.sections.approved.length} approved PRs.`,
+    text: `KubeFleet Weekly: ${totals.issues} open issues (${delta(changes.issues)}), ${totals.pullRequests} open PRs (${delta(changes.pullRequests)}) over the last 7 days. ${digest.sections.assigned.length} assigned issues, ${digest.sections.review.length} PRs needing review, ${digest.sections.approved.length} approved PRs.`,
     blocks,
     unfurl_links: false,
     unfurl_media: false,

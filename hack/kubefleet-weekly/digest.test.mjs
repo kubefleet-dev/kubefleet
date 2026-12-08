@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { classifyPullRequest, collectDigest, githubQuery, main, postToSlack, renderDigest } from './digest.mjs';
+import { classifyPullRequest, collectChanges, collectDigest, githubQuery, main, postToSlack, renderDigest } from './digest.mjs';
 import { renderSamplePreview } from './sample-preview.mjs';
 
 const now = new Date('2026-12-07T00:00:00Z');
@@ -27,15 +27,97 @@ const opinion = (state, overrides = {}) => ({
   state, author: { login: 'reviewer', __typename: 'User' }, commit: { oid: 'head' }, ...overrides,
 });
 const digest = (sections = {}) => ({
-  generatedAt: now.toISOString(), sections: { assigned: [], review: [], approved: [], ...sections },
+  generatedAt: now.toISOString(),
+  totals: { issues: 125, pullRequests: 32 },
+  changes: {
+    issues: 5, pullRequests: -3,
+    since: '2026-11-30T00:00:00.000Z', until: now.toISOString(),
+  },
+  sections: { assigned: [], review: [], approved: [], ...sections },
 });
 const response = (body, status = 200) => new Response(body, { status });
 const webhook = 'https://hooks.slack.com/services/TEST/TEST/not-a-real-secret';
+const transition = (__typename, createdAt = '2026-12-02T00:00:00Z') => ({ __typename, createdAt });
+const historicalItem = (overrides = {}) => ({
+  number: 1, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-12-03T00:00:00Z',
+  state: 'OPEN', timelineItems: page([]), ...overrides,
+});
+
+test('seven-day changes reconstruct creation, closure, reopening, merges, and exact window boundaries', async () => {
+  const cases = [
+    [false, historicalItem({ createdAt: '2026-12-01T00:00:00Z' }), 1],
+    [false, historicalItem({ createdAt: '2026-12-01T00:00:00Z', state: 'CLOSED', timelineItems: page([transition('ClosedEvent')]) }), 0],
+    [false, historicalItem({ state: 'CLOSED', timelineItems: page([transition('ClosedEvent')]) }), -1],
+    [false, historicalItem({ timelineItems: page([transition('ReopenedEvent')]) }), 1],
+    [false, historicalItem({ timelineItems: page([transition('ClosedEvent', '2026-12-01T00:00:00Z'), transition('ReopenedEvent')]) }), 0],
+    [false, historicalItem({ state: 'CLOSED' }), 0],
+    [false, historicalItem({ createdAt: '2026-11-30T00:00:00Z' }), 0],
+    [false, historicalItem({ state: 'CLOSED', timelineItems: page([transition('ClosedEvent', '2026-11-30T00:00:00Z')]) }), 0],
+    [false, historicalItem({ state: 'CLOSED', timelineItems: page([transition('ClosedEvent', now.toISOString())]) }), -1],
+    [false, historicalItem({ createdAt: '2026-12-08T00:00:00Z' }), 0],
+    [false, historicalItem({ state: 'CLOSED', timelineItems: page([transition('ClosedEvent', '2026-12-08T00:00:00Z')]) }), 0],
+    [false, historicalItem({ timelineItems: page([transition('ReopenedEvent', '2026-12-08T00:00:00Z')]) }), 0],
+    [true, historicalItem({ state: 'MERGED', timelineItems: page([transition('MergedEvent')]) }), -1],
+    [true, historicalItem({ state: 'MERGED', timelineItems: page([transition('MergedEvent'), transition('ClosedEvent')]) }), -1],
+    [true, historicalItem({ state: 'MERGED', timelineItems: page([transition('ReopenedEvent', '2026-12-01T00:00:00Z'), transition('MergedEvent')]) }), 0],
+    [true, historicalItem({ createdAt: '2026-12-01T00:00:00Z', state: 'MERGED', timelineItems: page([transition('MergedEvent')]) }), 0],
+  ];
+  for (const [isPr, item, want] of cases) {
+    const result = await collectChanges(async (query, variables) => {
+      assert.equal(variables.since, '2026-11-30T00:00:00.000Z');
+      return query.includes('issues(')
+        ? { issues: page(isPr ? [] : [item]) }
+        : { pullRequests: page(isPr ? [item] : []) };
+    }, now);
+    assert.deepEqual(result, {
+      since: '2026-11-30T00:00:00.000Z', until: now.toISOString(),
+      issues: isPr ? 0 : want, pullRequests: isPr ? want : 0,
+    }, JSON.stringify(item));
+  }
+});
+
+test('history paginates changed items and long timelines, then stops at older updates', async () => {
+  let issuePages = 0;
+  let timelinePages = 0;
+  const changes = await collectChanges(async (query, variables) => {
+    if (query.includes('issues(')) {
+      issuePages++;
+      return { issues: variables.after
+        ? page([historicalItem({ updatedAt: '2026-11-29T00:00:00Z' })], 'older-updates')
+        : page([historicalItem({ timelineItems: page([transition('ClosedEvent')], 'more-events') })], 'more-items') };
+    }
+    if (query.includes('issue(number:')) {
+      timelinePages++;
+      return { issue: { timelineItems: variables.after
+        ? page([transition('ReopenedEvent', '2026-12-03T00:00:00Z')])
+        : page([transition('ClosedEvent')], 'more-events') } };
+    }
+    return { pullRequests: page([]) };
+  }, now);
+  assert.equal(changes.issues, 0);
+  assert.equal(issuePages, 2);
+  assert.equal(timelinePages, 2);
+});
+
+test('missing or malformed transition history fails instead of implying a zero change', async () => {
+  for (const item of [
+    historicalItem({ timelineItems: undefined }),
+    historicalItem({ timelineItems: page([null]) }),
+    historicalItem({ timelineItems: page([transition('UnknownEvent')]) }),
+    historicalItem({ createdAt: 'invalid' }),
+  ]) {
+    await assert.rejects(collectChanges(async () => ({ issues: page([item]) }), now),
+      /Incomplete|Invalid GitHub/);
+  }
+});
 
 test('collects every issue/PR/review page, filters assigned issues and drafts, and sorts oldest first', async () => {
   const calls = [];
   const request = async (query, variables) => {
     calls.push(variables);
+    if (query.includes('timelineItems(')) {
+      return query.includes('issues(') ? { issues: page([]) } : { pullRequests: page([]) };
+    }
     if (query.includes('issues(')) {
       return { issues: variables.after
         ? page([issue(1, { updatedAt: '2026-11-01T00:00:00Z' })])
@@ -54,7 +136,8 @@ test('collects every issue/PR/review page, filters assigned issues and drafts, a
   assert.deepEqual(result.sections.review.map(item => item.number), [4]);
   assert.deepEqual(result.sections.approved.map(item => item.number), [5]);
   assert.equal(result.generatedAt, now.toISOString());
-  assert.deepEqual(calls.map(call => call.after), [null, 'issues-next', null, 'prs-next', null, 'reviews-next']);
+  assert.deepEqual(result.totals, { issues: 3, pullRequests: 3 });
+  assert.deepEqual(calls.map(call => call.after), [null, 'issues-next', null, 'prs-next', null, 'reviews-next', null, null]);
 });
 
 test('rejects partial, null-node, and non-advancing connections instead of an empty report', async () => {
@@ -117,11 +200,25 @@ test('renders counts, empty sections, pending reviewers and deleted authors', ()
   assert.equal(payload.unfurl_links, false);
 });
 
+test('overview precedes details and displays signed changes without fabricating a baseline', () => {
+  const payload = renderDigest(digest());
+  assert.match(payload.blocks[2].text.text, /^\*Overview\*/);
+  assert.match(payload.blocks[2].text.text, /Open issues: \*125\* \(\+5 over the last 7 days\)/);
+  assert.match(payload.blocks[2].text.text, /Open PRs: \*32\* \(-3 over the last 7 days\)/);
+  assert.match(payload.blocks[2].text.text, /Includes unassigned issues and draft PRs/);
+  assert.match(payload.blocks[2].text.text, /deletions and transfers are not tracked/);
+  assert.match(payload.blocks[3].text.text, /Assigned issues needing attention/);
+  const unchanged = digest();
+  unchanged.changes.issues = 0;
+  assert.match(renderDigest(unchanged).blocks[2].text.text, /\(0 over the last 7 days\)/);
+  assert.throws(() => renderDigest({ ...digest(), changes: undefined }), /Incomplete/);
+});
+
 test('escapes Slack injection, formatting and multi-line titles', () => {
   const payload = renderDigest(digest({ assigned: [issue(1, {
     title: '<!channel> <@U123> & *bold* _italic_ ~strike~ `code` | @here\nfake entry',
   })] }));
-  const text = payload.blocks[2].text;
+  const text = payload.blocks[3].text;
   assert.match(text.text, /&lt;!channel&gt; &lt;@U123&gt; &amp; bold italic strike code  @here fake entry/);
   assert.doesNotMatch(text.text, /<!channel>|<@U123>|\*bold\*|\\n/);
   assert.equal(text.verbatim, true);
@@ -141,13 +238,13 @@ test('bounds blocks and total payload, with accurate overflow and full-list link
     assert.ok(block.text.text.length <= 3_000, `${block.text.text.length} exceeds Slack's section limit`);
   }
   assert.ok(JSON.stringify(payload).length < 40_000);
-  const assignedText = payload.blocks[2].text.text;
+  const assignedText = payload.blocks[3].text.text;
   const shown = [...assignedText.matchAll(/\|#\d+>/g)].length;
   assert.match(assignedText, new RegExp(`${1000 - shown} more not shown`));
   assert.match(assignedText, /\(\+95 more\)/);
   assert.match(assignedText, /Browse assigned issues/);
   assert.match(assignedText, /is%3Aissue%20is%3Aopen%20-no%3Aassignee/);
-  assert.match(payload.blocks[3].text.text, /Browse all non-draft open PRs/);
+  assert.match(payload.blocks[4].text.text, /Browse all non-draft open PRs/);
 });
 
 test('rejects invalid item URLs before they can become Slack links', () => {
@@ -186,11 +283,15 @@ test('collect is a no-Slack dry-run and produces an escaped Actions preview', as
       endpoints.push(url);
       assert.equal(options.redirect, 'error');
       const { query } = JSON.parse(options.body);
+      if (query.includes('timelineItems(')) {
+        return response(JSON.stringify({ data: { repository: query.includes('issues(')
+          ? { issues: page([]) } : { pullRequests: page([]) } } }));
+      }
       return response(JSON.stringify({ data: { repository: query.includes('issues(')
         ? { issues: page([issue(1, { title: '</pre><script>bad</script>' })]) }
         : { pullRequests: page([]) } } }));
     });
-    assert.deepEqual(endpoints, ['https://api.github.com/graphql', 'https://api.github.com/graphql']);
+    assert.deepEqual(endpoints, Array(4).fill('https://api.github.com/graphql'));
     assert.match(JSON.parse(await readFile(file, 'utf8')).text, /1 assigned issues/);
     const preview = await readFile(summary, 'utf8');
     assert.doesNotMatch(preview, /<script>/);
@@ -204,7 +305,7 @@ test('collect is a no-Slack dry-run and produces an escaped Actions preview', as
 test('failed collection does not write a success payload or call Slack', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'kubefleet-weekly-'));
   try {
-    for (const failAt of [1, 2, 3]) {
+    for (const failAt of [1, 2, 3, 4, 5]) {
       const file = path.join(dir, `payload-${failAt}.json`);
       let requests = 0;
       await assert.rejects(main(['collect', file], { GH_TOKEN: 'test' }, async (url, options) => {
@@ -212,6 +313,10 @@ test('failed collection does not write a success payload or call Slack', async (
         assert.equal(url, 'https://api.github.com/graphql');
         if (requests === failAt) return response('unavailable', 503);
         const { query } = JSON.parse(options.body);
+        if (query.includes('timelineItems(')) {
+          return response(JSON.stringify({ data: { repository: query.includes('issues(')
+            ? { issues: page([]) } : { pullRequests: page([]) } } }));
+        }
         return response(JSON.stringify({ data: { repository: query.includes('issues(')
           ? { issues: page([issue(requests)], requests === 1 ? 'next-issue-page' : null) }
           : { pullRequests: page([]) } } }));
@@ -274,6 +379,9 @@ test('sample summary renders production headings, links, overflow, and warnings 
   assert.match(preview, /Sample data only/);
   assert.match(preview, /fictional, not live GitHub data/);
   assert.match(preview, /<h2>KubeFleet Weekly<\/h2>/);
+  assert.match(preview, /<h3>Overview<\/h3>/);
+  assert.match(preview, /Open issues: <strong>125<\/strong> \(\+5 over the last 7 days\)/);
+  assert.match(preview, /Open PRs: <strong>32<\/strong> \(-3 over the last 7 days\)/);
   assert.match(preview, /<h3>Assigned issues needing attention \(7\)<\/h3>/);
   assert.match(preview, /<h3>PRs needing review \(2\)<\/h3>/);
   assert.match(preview, /<h3>Approved PRs awaiting maintainer action \(1\)<\/h3>/);

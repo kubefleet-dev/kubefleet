@@ -15,6 +15,11 @@ const sampleItem = (number, title, assigned) => ({
 function samplePayload() {
   return renderDigest({
     generatedAt: '2026-12-07T00:00:00Z',
+    totals: { issues: 125, pullRequests: 32 },
+    changes: {
+      issues: 5, pullRequests: -3,
+      since: '2026-11-30T00:00:00.000Z', until: '2026-12-07T00:00:00.000Z',
+    },
     sections: {
       assigned: [
         'Investigate placement status not refreshing',
@@ -46,7 +51,7 @@ function escapeHtml(text) {
 function slackText(text) {
   return escapeHtml(text.replace(/&(amp|lt|gt);/g, entity => ({
     '&amp;': '&', '&lt;': '<', '&gt;': '>',
-  })[entity])).replaceAll('\n', '<br>\n');
+  })[entity])).replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>').replaceAll('\n', '<br>\n');
 }
 
 function inlinePreview(text) {
