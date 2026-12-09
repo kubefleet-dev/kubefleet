@@ -66,7 +66,6 @@ var (
 
 	// Webhook validation message format strings
 	AllowUpdateOldInvalidFmt   = "allow update on old invalid v1beta1 %s with DeletionTimestamp set"
-	DenyUpdateOldInvalidFmt    = "deny update on old invalid v1beta1 %s with DeletionTimestamp not set %s"
 	DenyCreateUpdateInvalidFmt = "deny create/update v1beta1 %s has invalid fields %s"
 	AllowModifyFmt             = "any user is allowed to modify v1beta1 %s"
 
@@ -799,6 +798,8 @@ type PlacementAuthorizer interface {
 // This function accepts higher-order functions for type-specific operations.
 // A nil authorizer leaves selected-resource authorization disabled.
 // Updates with unchanged specs skip selected-resource authorization, but still undergo validation.
+// Updates to a placement that is already invalid are allowed if the placement is being deleted;
+// otherwise, they undergo the same checks as any other update, so that the placement can be fixed.
 func HandlePlacementValidation(
 	ctx context.Context,
 	req admission.Request,
@@ -824,13 +825,14 @@ func HandlePlacementValidation(
 			if err != nil {
 				return admission.Errored(http.StatusBadRequest, err)
 			}
-			// Special case: allow updates to old placement objects with invalid fields so that we can
-			// update the placement to remove finalizer then delete it.
+			// Special case: an old placement object may have invalid fields, e.g., because it predates newer
+			// validation rules. Allow updates to it if it is being deleted, so that its finalizer can be removed;
+			// otherwise, the updated placement must still pass the checks below, so that it can be fixed.
 			if err := validateFunc(oldPlacement); err != nil {
 				if placement.GetDeletionTimestamp() != nil {
 					return admission.Allowed(fmt.Sprintf(AllowUpdateOldInvalidFmt, resourceType))
 				}
-				return admission.Denied(fmt.Sprintf(DenyUpdateOldInvalidFmt, resourceType, err))
+				klog.V(2).InfoS("old placement has invalid fields, validating the updated placement", "resourceType", resourceType, "namespacedName", types.NamespacedName{Name: placement.GetName(), Namespace: req.Namespace}, "err", err)
 			}
 
 			specUnchanged = apiequality.Semantic.DeepEqual(oldPlacement.GetPlacementSpec(), placement.GetPlacementSpec())
