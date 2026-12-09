@@ -20,6 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -1725,9 +1726,12 @@ type ClusterResourcePlacementStatusList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(
-		&ClusterResourcePlacement{}, &ClusterResourcePlacementList{},
-		&ResourcePlacement{}, &ResourcePlacementList{},
-		&ClusterResourcePlacementStatus{}, &ClusterResourcePlacementStatusList{},
-	)
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&ClusterResourcePlacement{}, &ClusterResourcePlacementList{},
+			&ResourcePlacement{}, &ResourcePlacementList{},
+			&ClusterResourcePlacementStatus{}, &ClusterResourcePlacementStatusList{},
+		)
+		return nil
+	})
 }

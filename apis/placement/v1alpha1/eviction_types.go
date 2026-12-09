@@ -19,6 +19,7 @@ package v1alpha1
 import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // +kubebuilder:object:root=true
@@ -146,7 +147,10 @@ func (e *ClusterResourcePlacementEviction) GetCondition(conditionType string) *m
 }
 
 func init() {
-	SchemeBuilder.Register(
-		&ClusterResourcePlacementEviction{},
-		&ClusterResourcePlacementEvictionList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&ClusterResourcePlacementEviction{}, &ClusterResourcePlacementEvictionList{},
+		)
+		return nil
+	})
 }

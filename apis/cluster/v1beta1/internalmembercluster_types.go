@@ -19,6 +19,7 @@ package v1beta1
 import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // +kubebuilder:object:root=true
@@ -136,5 +137,8 @@ func (m *InternalMemberCluster) GetAgentStatus(agentType AgentType) *AgentStatus
 }
 
 func init() {
-	SchemeBuilder.Register(&InternalMemberCluster{}, &InternalMemberClusterList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion, &InternalMemberCluster{}, &InternalMemberClusterList{})
+		return nil
+	})
 }

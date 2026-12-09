@@ -72,7 +72,8 @@ func configMapDataKeyOwnersActual(cluster *framework.Cluster, key types.Namespac
 				continue
 			}
 			fields := map[string]map[string]any{}
-			if err := json.Unmarshal(entry.FieldsV1.Raw, &fields); err != nil {
+			// FieldsV1.String returns the managed fields in their raw JSON form.
+			if err := json.Unmarshal([]byte(entry.FieldsV1.String()), &fields); err != nil {
 				return fmt.Errorf("cluster %s: failed to parse the fields that %s manages on ConfigMap %s: %w", cluster.ClusterName, entry.Manager, key, err)
 			}
 			if _, found := fields["f:data"]["f:data"]; found {

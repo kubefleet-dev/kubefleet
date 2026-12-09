@@ -243,5 +243,8 @@ type WorkList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&Work{}, &WorkList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion, &Work{}, &WorkList{})
+		return nil
+	})
 }

@@ -19,6 +19,7 @@ package v1
 import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // +genclient
@@ -169,5 +170,8 @@ func (m *ClusterSchedulingPolicySnapshot) GetCondition(conditionType string) *me
 }
 
 func init() {
-	SchemeBuilder.Register(&ClusterSchedulingPolicySnapshot{}, &ClusterSchedulingPolicySnapshotList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion, &ClusterSchedulingPolicySnapshot{}, &ClusterSchedulingPolicySnapshotList{})
+		return nil
+	})
 }
