@@ -28,7 +28,8 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
-	clusterinventory "sigs.k8s.io/cluster-inventory-api/apis/v1alpha1"
+	clusterinventoryv1alpha1 "sigs.k8s.io/cluster-inventory-api/apis/v1alpha1"
+	clusterinventoryv1alpha2 "sigs.k8s.io/cluster-inventory-api/apis/v1alpha2"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
@@ -152,7 +153,8 @@ var (
 	}
 
 	clusterInventoryGVKs = []schema.GroupVersionKind{
-		clusterinventory.GroupVersion.WithKind("ClusterProfile"),
+		clusterinventoryv1alpha1.GroupVersion.WithKind("ClusterProfile"),
+		clusterinventoryv1alpha2.GroupVersion.WithKind("ClusterProfile"),
 	}
 
 	evictionGVKs = []schema.GroupVersionKind{
