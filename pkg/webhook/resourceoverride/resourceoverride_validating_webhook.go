@@ -85,19 +85,22 @@ func (v *resourceOverrideValidator) Handle(ctx context.Context, req admission.Re
 		return admission.Denied(err.Error())
 	}
 
-	if v.authorizer != nil && (req.Operation == admissionv1.Create || req.Operation == admissionv1.Update) {
-		specChanged := true
-		if req.Operation == admissionv1.Update {
+	if v.authorizer != nil {
+		switch req.Operation {
+		case admissionv1.Create:
+			if resp, allowed := validator.AuthorizationResponse(v.authorizer.Authorize(ctx, req.UserInfo, &ro), "RO", req.UserInfo.Username); !allowed {
+				return resp
+			}
+		case admissionv1.Update:
 			var oldRO placementv1beta1.ResourceOverride
 			if err := v.decoder.DecodeRaw(req.OldObject, &oldRO); err != nil {
 				klog.ErrorS(err, "Failed to decode old resource override object", "userName", req.UserInfo.Username, "groups", req.UserInfo.Groups)
 				return admission.Errored(http.StatusBadRequest, err)
 			}
-			specChanged = !apiequality.Semantic.DeepEqual(oldRO.Spec, ro.Spec)
-		}
-		if specChanged {
-			if resp, allowed := validator.AuthorizationResponse(v.authorizer.Authorize(ctx, req.UserInfo, &ro), "RO", req.UserInfo.Username); !allowed {
-				return resp
+			if !apiequality.Semantic.DeepEqual(oldRO.Spec, ro.Spec) {
+				if resp, allowed := validator.AuthorizationResponse(v.authorizer.Authorize(ctx, req.UserInfo, &ro), "RO", req.UserInfo.Username); !allowed {
+					return resp
+				}
 			}
 		}
 	}

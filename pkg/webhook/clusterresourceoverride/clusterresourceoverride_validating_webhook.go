@@ -84,19 +84,22 @@ func (v *clusterResourceOverrideValidator) Handle(ctx context.Context, req admis
 		return admission.Denied(err.Error())
 	}
 
-	if v.authorizer != nil && (req.Operation == admissionv1.Create || req.Operation == admissionv1.Update) {
-		specChanged := true
-		if req.Operation == admissionv1.Update {
+	if v.authorizer != nil {
+		switch req.Operation {
+		case admissionv1.Create:
+			if resp, allowed := validator.AuthorizationResponse(v.authorizer.Authorize(ctx, req.UserInfo, &cro), "CRO", req.UserInfo.Username); !allowed {
+				return resp
+			}
+		case admissionv1.Update:
 			var oldCRO placementv1beta1.ClusterResourceOverride
 			if err := v.decoder.DecodeRaw(req.OldObject, &oldCRO); err != nil {
 				klog.ErrorS(err, "Failed to decode old cluster resource override object", "userName", req.UserInfo.Username, "groups", req.UserInfo.Groups)
 				return admission.Errored(http.StatusBadRequest, err)
 			}
-			specChanged = !apiequality.Semantic.DeepEqual(oldCRO.Spec, cro.Spec)
-		}
-		if specChanged {
-			if resp, allowed := validator.AuthorizationResponse(v.authorizer.Authorize(ctx, req.UserInfo, &cro), "CRO", req.UserInfo.Username); !allowed {
-				return resp
+			if !apiequality.Semantic.DeepEqual(oldCRO.Spec, cro.Spec) {
+				if resp, allowed := validator.AuthorizationResponse(v.authorizer.Authorize(ctx, req.UserInfo, &cro), "CRO", req.UserInfo.Username); !allowed {
+					return resp
+				}
 			}
 		}
 	}
