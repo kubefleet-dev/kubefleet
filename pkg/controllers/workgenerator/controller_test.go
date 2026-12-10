@@ -185,6 +185,162 @@ func TestGetWorkNamePrefixFromSnapshotName(t *testing.T) {
 	}
 }
 
+func TestWorkNamespaceBoundary(t *testing.T) {
+	const namespace = "tenant"
+	tests := []struct {
+		name      string
+		namespace string
+		manifest  string
+		wantErr   bool
+	}{
+		{
+			name:      "same namespace",
+			namespace: namespace,
+			manifest:  `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config","namespace":"tenant"}}`,
+		},
+		{
+			name:      "cross namespace",
+			namespace: namespace,
+			manifest:  `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config","namespace":"other"}}`,
+			wantErr:   true,
+		},
+		{
+			name:      "missing namespace",
+			namespace: namespace,
+			manifest:  `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config"}}`,
+			wantErr:   true,
+		},
+		{
+			name:      "cluster scoped",
+			namespace: namespace,
+			manifest:  `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding"}}`,
+			wantErr:   true,
+		},
+		{
+			name:      "cluster scoped with forged namespace",
+			namespace: namespace,
+			manifest:  `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding","namespace":"tenant"}}`,
+			wantErr:   true,
+		},
+		{
+			name:      "unknown kind",
+			namespace: namespace,
+			manifest:  `{"apiVersion":"unknown.example.com/v1","kind":"Unknown","metadata":{"name":"unknown","namespace":"tenant"}}`,
+			wantErr:   true,
+		},
+		{
+			name:      "invalid manifest",
+			namespace: namespace,
+			manifest:  `{`,
+			wantErr:   true,
+		},
+		{
+			name:     "cluster placement unchanged",
+			manifest: `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding"}}`,
+		},
+	}
+	for _, tt := range tests {
+		for _, operation := range []string{"create", "update", "apply strategy"} {
+			t.Run(tt.name+"/"+operation, func(t *testing.T) {
+				mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{{Version: "v1"}})
+				mapper.Add(utils.ConfigMapGVK, meta.RESTScopeNamespace)
+				mapper.Add(schema.GroupVersionKind{Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "ClusterRoleBinding"}, meta.RESTScopeRoot)
+				work := &fleetv1beta1.Work{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "work",
+						Namespace: "fleet-member-test",
+						Labels: map[string]string{
+							fleetv1beta1.ParentResourceSnapshotIndexLabel: "2",
+						},
+						Annotations: map[string]string{
+							fleetv1beta1.ParentResourceSnapshotNameAnnotation:                "snapshot-2",
+							fleetv1beta1.ParentResourceOverrideSnapshotHashAnnotation:        "ro",
+							fleetv1beta1.ParentClusterResourceOverrideSnapshotHashAnnotation: "cro",
+						},
+					},
+					Spec: fleetv1beta1.WorkSpec{
+						Workload: fleetv1beta1.WorkloadTemplate{
+							Manifests: []fleetv1beta1.Manifest{
+								{RawExtension: runtime.RawExtension{Raw: []byte(tt.manifest)}},
+							},
+						},
+					},
+				}
+				snapshot := &fleetv1beta1.ResourceSnapshot{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      "snapshot-2",
+						Namespace: tt.namespace,
+						Labels: map[string]string{
+							fleetv1beta1.ResourceIndexLabel: "2",
+						},
+					},
+				}
+				fakeClient := fake.NewClientBuilder().WithScheme(serviceScheme(t)).WithRESTMapper(mapper).Build()
+				r := &Reconciler{Client: fakeClient}
+				var existingWork *fleetv1beta1.Work
+				if operation != "create" {
+					existingWork = work.DeepCopy()
+					if operation == "update" {
+						existingWork.Labels[fleetv1beta1.ParentResourceSnapshotIndexLabel] = "1"
+					}
+					// Keep malformed input out of the fake API server, but pass it to validation.
+					if operation == "update" || tt.name == "invalid manifest" {
+						existingWork.Spec.Workload.Manifests = nil
+					}
+					if err := fakeClient.Create(context.Background(), existingWork); err != nil {
+						t.Fatalf("Create() = %v, want nil", err)
+					}
+				}
+				var before *fleetv1beta1.Work
+				if existingWork != nil {
+					before = existingWork.DeepCopy()
+				}
+				var changed bool
+				var err error
+				if operation == "apply strategy" {
+					binding := &fleetv1beta1.ResourceBinding{
+						ObjectMeta: metav1.ObjectMeta{Namespace: tt.namespace},
+						Spec: fleetv1beta1.ResourceBindingSpec{
+							ApplyStrategy: &fleetv1beta1.ApplyStrategy{Type: fleetv1beta1.ApplyStrategyTypeServerSideApply},
+						},
+					}
+					work.Spec.ApplyStrategy = binding.Spec.ApplyStrategy
+					if tt.name == "invalid manifest" {
+						existingWork.Spec.Workload = work.Spec.Workload
+					}
+					changed, err = r.syncApplyStrategy(context.Background(), binding, existingWork)
+				} else {
+					changed, err = r.upsertWork(context.Background(), work, existingWork, snapshot)
+				}
+				if errors.Is(err, controller.ErrUserError) != tt.wantErr || (err != nil) != tt.wantErr {
+					t.Fatalf("%s() error = %v, want user error %v", operation, err, tt.wantErr)
+				}
+				if changed == tt.wantErr {
+					t.Errorf("%s() changed = %v, want %v", operation, changed, !tt.wantErr)
+				}
+				var got fleetv1beta1.Work
+				getErr := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(work), &got)
+				if tt.wantErr && operation == "create" {
+					if !k8serrors.IsNotFound(getErr) {
+						t.Fatalf("Get() = %v, want not found", getErr)
+					}
+					return
+				}
+				if getErr != nil {
+					t.Fatalf("Get() = %v, want nil", getErr)
+				}
+				want := work
+				if tt.wantErr {
+					want = before
+				}
+				if diff := cmp.Diff(want, &got, cmpopts.IgnoreFields(metav1.ObjectMeta{}, "ResourceVersion")); diff != "" {
+					t.Errorf("%s() persisted work mismatch (-want +got):\n%s", operation, diff)
+				}
+			})
+		}
+	}
+}
+
 func TestUpsertWork(t *testing.T) {
 	workName := "work"
 	namespace := "default"
