@@ -67,7 +67,7 @@ var _ = Describe("handling errors and failures gracefully for resource placement
 	//
 	// TO-DO (chenyu1): reserve an API group exclusively on the hub cluster so that
 	// envelopes do not need to be used for this test spec.
-	Context("pre-processing failure in apply ops (decoding errors)", Ordered, func() {
+	Context("pre-processing failure in apply ops (unknown resource scope)", Ordered, func() {
 		BeforeAll(func() {
 			// Use an envelope to create duplicate resource entries.
 			// Create an envelope resource to wrap the configMaps.
@@ -160,34 +160,12 @@ var _ = Describe("handling errors and failures gracefully for resource placement
 				}
 
 				wantStatus := placementv1beta1.PlacementStatus{
-					Conditions: rpAppliedFailedConditions(rp.Generation),
+					Conditions: rpWorkSynchronizedFailedConditions(rp.Generation, false),
 					PerClusterPlacementStatuses: []placementv1beta1.PerClusterPlacementStatus{
 						{
 							ClusterName:           memberCluster1EastProdName,
 							ObservedResourceIndex: "0",
-							FailedPlacements: []placementv1beta1.FailedResourcePlacement{
-								{
-									ResourceIdentifier: placementv1beta1.ResourceIdentifier{
-										Group:     "dummy",
-										Version:   "v10",
-										Kind:      "Fake",
-										Namespace: workNamespaceName,
-										Name:      wrappedCMName1,
-										Envelope: &placementv1beta1.EnvelopeIdentifier{
-											Name:      envelopeName,
-											Namespace: workNamespaceName,
-											Type:      placementv1beta1.ResourceEnvelopeType,
-										},
-									},
-									Condition: metav1.Condition{
-										Type:               placementv1beta1.WorkConditionTypeApplied,
-										Status:             metav1.ConditionFalse,
-										Reason:             string(workapplier.ApplyOrReportDiffResTypeDecodingErred),
-										ObservedGeneration: 0,
-									},
-								},
-							},
-							Conditions: perClusterApplyFailedConditions(rp.Generation),
+							Conditions:            perClusterWorkSynchronizedFailedConditions(rp.Generation, false),
 						},
 					},
 					SelectedResources: []placementv1beta1.ResourceIdentifier{
@@ -208,36 +186,16 @@ var _ = Describe("handling errors and failures gracefully for resource placement
 			}, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to update ResourcePlacement status as expected")
 		})
 
-		It("should place some manifests on member clusters", func() {
-			Eventually(func() error {
-				cm := &corev1.ConfigMap{}
-				if err := memberCluster1EastProdClient.Get(ctx, types.NamespacedName{Name: wrappedCMName2, Namespace: workNamespaceName}, cm); err != nil {
-					return err
-				}
-
-				wantCM := &corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      wrappedCMName2,
-						Namespace: workNamespaceName,
-					},
-					Data: map[string]string{
-						cmDataKey: cmDataVal2,
-					},
-				}
-				// Rebuild the configMap for ease of comparison.
-				rebuiltGotCM := &corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      cm.Name,
-						Namespace: cm.Namespace,
-					},
-					Data: cm.Data,
-				}
-
-				if diff := cmp.Diff(wantCM, rebuiltGotCM); diff != "" {
-					return fmt.Errorf("configMap diff (-got, +want): %s", diff)
+		It("should not apply any resources", func() {
+			Consistently(func() error {
+				for _, name := range []string{wrappedCMName1, wrappedCMName2} {
+					cm := &corev1.ConfigMap{}
+					if err := memberCluster1EastProdClient.Get(ctx, types.NamespacedName{Name: name, Namespace: workNamespaceName}, cm); !errors.IsNotFound(err) {
+						return fmt.Errorf("config map %s exists, or an unexpected error has occurred: %w", name, err)
+					}
 				}
 				return nil
-			}, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to apply the configMap object #1")
+			}, consistentlyDuration, consistentlyInterval).Should(Succeed(), "A resource from the rejected envelope was applied")
 		})
 
 		AfterAll(func() {
@@ -246,7 +204,7 @@ var _ = Describe("handling errors and failures gracefully for resource placement
 		})
 	})
 
-	Context("pre-processing failure in report diff mode (decoding errors)", Ordered, func() {
+	Context("pre-processing failure in report diff mode (unknown resource scope)", Ordered, func() {
 		BeforeAll(func() {
 			// Create an envelope resource to wrap the configMaps.
 			resourceEnvelope := &placementv1beta1.ResourceEnvelope{
@@ -326,12 +284,12 @@ var _ = Describe("handling errors and failures gracefully for resource placement
 				}
 
 				wantStatus := placementv1beta1.PlacementStatus{
-					Conditions: rpDiffReportingFailedConditions(rp.Generation, false),
+					Conditions: rpWorkSynchronizedFailedConditions(rp.Generation, false),
 					PerClusterPlacementStatuses: []placementv1beta1.PerClusterPlacementStatus{
 						{
 							ClusterName:           memberCluster1EastProdName,
 							ObservedResourceIndex: "0",
-							Conditions:            perClusterDiffReportingFailedConditions(rp.Generation),
+							Conditions:            perClusterWorkSynchronizedFailedConditions(rp.Generation, false),
 						},
 					},
 					SelectedResources: []placementv1beta1.ResourceIdentifier{
