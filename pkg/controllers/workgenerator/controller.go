@@ -691,6 +691,11 @@ func (r *Reconciler) syncApplyStrategy(
 	resourceBinding fleetv1beta1.BindingObj,
 	existingWork *fleetv1beta1.Work,
 ) (bool, error) {
+	if err := r.validateWorkNamespace(existingWork, resourceBinding.GetNamespace()); err != nil {
+		klog.ErrorS(err, "Work violates the binding namespace boundary", "work", klog.KObj(existingWork), "binding", klog.KObj(resourceBinding))
+		return false, err
+	}
+
 	// Skip the update if no change on apply strategy is needed.
 	if equality.Semantic.DeepEqual(existingWork.Spec.ApplyStrategy, resourceBinding.GetBindingSpec().ApplyStrategy) {
 		return false, nil
@@ -798,11 +803,46 @@ func generateSnapshotWorkObj(workName string, resourceBinding fleetv1beta1.Bindi
 	}
 }
 
-// upsertWork creates or updates the new work for the corresponding resource snapshot.
+// validateWorkNamespace confines namespaced placements to namespaced resources in their own namespace.
+// It checks the final manifests, including envelope contents and override results.
+func (r *Reconciler) validateWorkNamespace(work *fleetv1beta1.Work, namespace string) error {
+	if namespace == "" {
+		return nil
+	}
+	for i := range work.Spec.Workload.Manifests {
+		var obj unstructured.Unstructured
+		if err := obj.UnmarshalJSON(work.Spec.Workload.Manifests[i].Raw); err != nil {
+			return controller.NewUserError(fmt.Errorf("invalid manifest %d in work %s: %w", i, klog.KObj(work), err))
+		}
+		gvk := obj.GroupVersionKind()
+		mapping, err := r.RESTMapper().RESTMapping(gvk.GroupKind(), gvk.Version)
+		if err != nil {
+			scopeErr := fmt.Errorf("cannot resolve scope of manifest %d (%s) in work %s: %w", i, gvk, klog.KObj(work), err)
+			if meta.IsNoMatchError(err) {
+				return controller.NewUserError(scopeErr)
+			}
+			return controller.NewAPIServerError(true, scopeErr)
+		}
+		if mapping.Scope.Name() != meta.RESTScopeNameNamespace {
+			return controller.NewUserError(fmt.Errorf("manifest %d (%s) in work %s is cluster-scoped; binding namespace is %q", i, gvk, klog.KObj(work), namespace))
+		}
+		if obj.GetNamespace() != namespace {
+			return controller.NewUserError(fmt.Errorf("manifest %d (%s) in work %s has namespace %q; binding namespace is %q", i, gvk, klog.KObj(work), obj.GetNamespace(), namespace))
+		}
+	}
+	return nil
+}
+
+// upsertWork creates or updates the new work for the corresponding resource snapshot,
+// enforcing the namespace boundary before writing any manifests.
 // it returns if any change is made to the existing work and the possible error code.
 func (r *Reconciler) upsertWork(ctx context.Context, newWork, existingWork *fleetv1beta1.Work, resourceSnapshot fleetv1beta1.ResourceSnapshotObj) (bool, error) {
 	workObj := klog.KObj(newWork)
 	resourceSnapshotObj := klog.KObj(resourceSnapshot)
+	if err := r.validateWorkNamespace(newWork, resourceSnapshot.GetNamespace()); err != nil {
+		klog.ErrorS(err, "Work violates the snapshot namespace boundary", "work", workObj, "resourceSnapshot", resourceSnapshotObj)
+		return false, err
+	}
 	if existingWork == nil {
 		if err := r.Client.Create(ctx, newWork); err != nil {
 			klog.ErrorS(err, "Failed to create the work associated with the resourceSnapshot", "resourceSnapshot", resourceSnapshotObj, "work", workObj)
