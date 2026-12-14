@@ -38,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/klog/v2"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
@@ -795,6 +796,46 @@ type PlacementAuthorizer interface {
 	Authorize(context.Context, authenticationv1.UserInfo, placementv1beta1.PlacementObj) authorization.Result
 }
 
+// OverrideAuthorizer reviews access to the resources selected by an override.
+type OverrideAuthorizer interface {
+	Authorize(context.Context, authenticationv1.UserInfo, client.Object) authorization.Result
+}
+
+// AuthorizationResponse converts a selected-resource authorization result into an admission response.
+// It returns (response, false) when the request should be rejected or errored, and (zero, true) when allowed.
+func AuthorizationResponse(result authorization.Result, resourceType, userName string) (admission.Response, bool) {
+	if result.Err != nil {
+		klog.ErrorS(result.Err, "failed to authorize selected resources", "resourceType", resourceType, "userName", userName)
+	}
+	var invalidResultErr error
+	switch result.Decision {
+	case authorization.DecisionAllowed:
+		if result.Err == nil && result.DenialReason == "" {
+			return admission.Response{}, true
+		}
+		invalidResultErr = fmt.Errorf("selected-resource authorization returned an allowed decision with denial or error details")
+	case authorization.DecisionDenied:
+		if result.DenialReason != "" {
+			return admission.Denied(result.DenialReason), false
+		}
+		invalidResultErr = fmt.Errorf("selected-resource authorization returned a denial without a reason")
+	case authorization.DecisionIndeterminate:
+		if result.Err != nil {
+			return admission.Errored(http.StatusInternalServerError, result.Err), false
+		}
+		invalidResultErr = fmt.Errorf("selected-resource authorization returned an indeterminate decision without an error")
+	case authorization.DecisionInvalid:
+		if result.Err != nil {
+			return admission.Errored(http.StatusBadRequest, result.Err), false
+		}
+		invalidResultErr = fmt.Errorf("selected-resource authorization returned an invalid decision without an error")
+	default:
+		invalidResultErr = fmt.Errorf("selected-resource authorization returned an unknown decision %q", result.Decision)
+	}
+	klog.ErrorS(invalidResultErr, "failed to authorize selected resources", "resourceType", resourceType)
+	return admission.Errored(http.StatusInternalServerError, invalidResultErr), false
+}
+
 // HandlePlacementValidation provides consolidated webhook validation logic for placement objects.
 // This function accepts higher-order functions for type-specific operations.
 // A nil authorizer leaves selected-resource authorization disabled.
@@ -851,37 +892,8 @@ func HandlePlacementValidation(
 			return admission.Denied(fmt.Sprintf(DenyCreateUpdateInvalidFmt, resourceType, err))
 		}
 		if authorizer != nil && !specUnchanged {
-			result := authorizer.Authorize(ctx, req.UserInfo, placement)
-			if result.Err != nil {
-				klog.ErrorS(result.Err, "failed to authorize selected placement resources", "resourceType", resourceType, "userName", req.UserInfo.Username)
-			}
-			var invalidResultErr error
-			switch result.Decision {
-			case authorization.DecisionAllowed:
-				if result.Err != nil || result.DenialReason != "" {
-					invalidResultErr = fmt.Errorf("selected-resource authorization returned an allowed decision with denial or error details")
-				}
-			case authorization.DecisionDenied:
-				if result.DenialReason != "" {
-					return admission.Denied(result.DenialReason)
-				}
-				invalidResultErr = fmt.Errorf("selected-resource authorization returned a denial without a reason")
-			case authorization.DecisionIndeterminate:
-				if result.Err != nil {
-					return admission.Errored(http.StatusInternalServerError, result.Err)
-				}
-				invalidResultErr = fmt.Errorf("selected-resource authorization returned an indeterminate decision without an error")
-			case authorization.DecisionInvalid:
-				if result.Err != nil {
-					return admission.Errored(http.StatusBadRequest, result.Err)
-				}
-				invalidResultErr = fmt.Errorf("selected-resource authorization returned an invalid decision without an error")
-			default:
-				invalidResultErr = fmt.Errorf("selected-resource authorization returned an unknown decision %q", result.Decision)
-			}
-			if invalidResultErr != nil {
-				klog.ErrorS(invalidResultErr, "failed to authorize selected placement resources", "resourceType", resourceType)
-				return admission.Errored(http.StatusInternalServerError, invalidResultErr)
+			if resp, allowed := AuthorizationResponse(authorizer.Authorize(ctx, req.UserInfo, placement), resourceType, req.UserInfo.Username); !allowed {
+				return resp
 			}
 		}
 	}
