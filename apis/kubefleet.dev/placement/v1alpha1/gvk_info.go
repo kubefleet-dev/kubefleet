@@ -28,6 +28,7 @@ var (
 	GroupVersion = schema.GroupVersion{Group: "placement.kubefleet.dev", Version: "v1alpha1"}
 
 	// SchemeBuilder is used to add go types to the GroupVersionKind scheme
+	//lint:ignore SA1019 Preserve the exported SchemeBuilder API for existing consumers.
 	SchemeBuilder = &scheme.Builder{GroupVersion: GroupVersion}
 
 	// AddToScheme adds the types in this group-version to the given scheme.
