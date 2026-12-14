@@ -129,7 +129,3 @@ type ClusterClaimList struct {
 
 	Items []ClusterClaim `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(&ClusterClaim{}, &ClusterClaimList{})
-}

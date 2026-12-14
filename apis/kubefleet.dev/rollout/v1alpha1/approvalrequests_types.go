@@ -130,7 +130,3 @@ type ClusterApprovalRequestList struct {
 }
 
 // Set up the API types with the scheme builder.
-func init() {
-	SchemeBuilder.Register(&ApprovalRequest{}, &ApprovalRequestList{})
-	SchemeBuilder.Register(&ClusterApprovalRequest{}, &ClusterApprovalRequestList{})
-}

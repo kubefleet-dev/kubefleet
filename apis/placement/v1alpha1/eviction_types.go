@@ -144,9 +144,3 @@ func (e *ClusterResourcePlacementEviction) SetConditions(conditions ...metav1.Co
 func (e *ClusterResourcePlacementEviction) GetCondition(conditionType string) *metav1.Condition {
 	return meta.FindStatusCondition(e.Status.Conditions, conditionType)
 }
-
-func init() {
-	SchemeBuilder.Register(
-		&ClusterResourcePlacementEviction{},
-		&ClusterResourcePlacementEvictionList{})
-}

@@ -114,7 +114,3 @@ func (m *ClusterResourceSnapshot) SetConditions(conditions ...metav1.Condition) 
 func (m *ClusterResourceSnapshot) GetCondition(conditionType string) *metav1.Condition {
 	return meta.FindStatusCondition(m.Status.Conditions, conditionType)
 }
-
-func init() {
-	SchemeBuilder.Register(&ClusterResourceSnapshot{}, &ClusterResourceSnapshotList{})
-}

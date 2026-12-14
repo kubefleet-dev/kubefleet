@@ -190,7 +190,3 @@ type ClusterStagedUpdateStrategyList struct {
 }
 
 // Set up the API types with the scheme builder.
-func init() {
-	SchemeBuilder.Register(&StagedUpdateStrategy{}, &StagedUpdateStrategyList{})
-	SchemeBuilder.Register(&ClusterStagedUpdateStrategy{}, &ClusterStagedUpdateStrategyList{})
-}

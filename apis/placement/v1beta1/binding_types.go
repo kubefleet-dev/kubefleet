@@ -384,7 +384,3 @@ func (b *ResourceBinding) GetBindingStatus() *ResourceBindingStatus {
 func (b *ResourceBinding) SetBindingStatus(status ResourceBindingStatus) {
 	status.DeepCopyInto(&b.Status)
 }
-
-func init() {
-	SchemeBuilder.Register(&ClusterResourceBinding{}, &ClusterResourceBindingList{}, &ResourceBinding{}, &ResourceBindingList{})
-}

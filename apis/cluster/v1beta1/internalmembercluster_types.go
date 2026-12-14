@@ -134,7 +134,3 @@ func (m *InternalMemberCluster) GetAgentStatus(agentType AgentType) *AgentStatus
 	m.Status.AgentStatus = append(m.Status.AgentStatus, agentStatus)
 	return &m.Status.AgentStatus[len(m.Status.AgentStatus)-1]
 }
-
-func init() {
-	SchemeBuilder.Register(&InternalMemberCluster{}, &InternalMemberClusterList{})
-}

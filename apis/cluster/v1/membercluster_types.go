@@ -239,7 +239,3 @@ func (m *MemberCluster) GetAgentCondition(agentType AgentType, conditionType Age
 	}
 	return nil
 }
-
-func init() {
-	SchemeBuilder.Register(&MemberCluster{}, &MemberClusterList{})
-}

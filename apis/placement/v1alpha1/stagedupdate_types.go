@@ -487,9 +487,3 @@ type ClusterApprovalRequestList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []ClusterApprovalRequest `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(
-		&ClusterStagedUpdateRun{}, &ClusterStagedUpdateRunList{}, &ClusterStagedUpdateStrategy{}, &ClusterStagedUpdateStrategyList{}, &ClusterApprovalRequest{}, &ClusterApprovalRequestList{},
-	)
-}

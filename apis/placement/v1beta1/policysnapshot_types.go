@@ -334,7 +334,3 @@ func (c *SchedulingPolicySnapshotList) GetPolicySnapshotObjs() []PolicySnapshotO
 	}
 	return objs
 }
-
-func init() {
-	SchemeBuilder.Register(&ClusterSchedulingPolicySnapshot{}, &ClusterSchedulingPolicySnapshotList{}, &SchedulingPolicySnapshot{}, &SchedulingPolicySnapshotList{})
-}

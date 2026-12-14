@@ -221,7 +221,3 @@ func (m *ClusterResourceBinding) RemoveCondition(conditionType string) {
 func (m *ClusterResourceBinding) GetCondition(conditionType string) *metav1.Condition {
 	return meta.FindStatusCondition(m.Status.Conditions, conditionType)
 }
-
-func init() {
-	SchemeBuilder.Register(&ClusterResourceBinding{}, &ClusterResourceBindingList{})
-}

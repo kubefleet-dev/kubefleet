@@ -625,7 +625,3 @@ type ClusterPlacementPolicyList struct {
 }
 
 // Set up the API types with the scheme builder.
-func init() {
-	SchemeBuilder.Register(&PlacementPolicy{}, &PlacementPolicyList{})
-	SchemeBuilder.Register(&ClusterPlacementPolicy{}, &ClusterPlacementPolicyList{})
-}

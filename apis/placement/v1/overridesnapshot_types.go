@@ -119,10 +119,3 @@ type ResourceOverrideSnapshotList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []ResourceOverrideSnapshot `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(
-		&ClusterResourceOverrideSnapshot{}, &ClusterResourceOverrideSnapshotList{},
-		&ResourceOverrideSnapshot{}, &ResourceOverrideSnapshotList{},
-	)
-}

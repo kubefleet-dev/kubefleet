@@ -306,10 +306,3 @@ type ResourceOverrideList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []ResourceOverride `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(
-		&ClusterResourceOverride{}, &ClusterResourceOverrideList{},
-		&ResourceOverride{}, &ResourceOverrideList{},
-	)
-}

@@ -662,14 +662,3 @@ type ApprovalRequestList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []ApprovalRequest `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(
-		&ClusterStagedUpdateRun{}, &ClusterStagedUpdateRunList{},
-		&ClusterStagedUpdateStrategy{}, &ClusterStagedUpdateStrategyList{},
-		&ClusterApprovalRequest{}, &ClusterApprovalRequestList{},
-		&StagedUpdateRun{}, &StagedUpdateRunList{},
-		&StagedUpdateStrategy{}, &StagedUpdateStrategyList{},
-		&ApprovalRequest{}, &ApprovalRequestList{},
-	)
-}

@@ -308,8 +308,3 @@ func (c *ResourceSnapshotList) GetResourceSnapshotObjs() []ResourceSnapshotObj {
 	}
 	return objs
 }
-
-func init() {
-	SchemeBuilder.Register(&ClusterResourceSnapshot{}, &ClusterResourceSnapshotList{})
-	SchemeBuilder.Register(&ResourceSnapshot{}, &ResourceSnapshotList{})
-}

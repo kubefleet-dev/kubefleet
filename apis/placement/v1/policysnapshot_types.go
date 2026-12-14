@@ -167,7 +167,3 @@ func (m *ClusterSchedulingPolicySnapshot) SetConditions(conditions ...metav1.Con
 func (m *ClusterSchedulingPolicySnapshot) GetCondition(conditionType string) *metav1.Condition {
 	return meta.FindStatusCondition(m.Status.Conditions, conditionType)
 }
-
-func init() {
-	SchemeBuilder.Register(&ClusterSchedulingPolicySnapshot{}, &ClusterSchedulingPolicySnapshotList{})
-}

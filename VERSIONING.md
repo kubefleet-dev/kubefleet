@@ -144,6 +144,41 @@ installs need no separate step: KubeFleet ships its CRDs under
 (regular templates, not Helm's special unmanaged `crds/` directory), so
 `helm upgrade` applies them — ahead of the Deployments — automatically.
 
+### Go scheme registration compatibility
+
+The controller-runtime v0.25.2 update replaces its deprecated
+`*sigs.k8s.io/controller-runtime/pkg/scheme.Builder` with
+`k8s.io/apimachinery/pkg/runtime.SchemeBuilder`, following the
+[upstream migration guidance](https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.2/pkg/scheme/scheme.go).
+This applies to `apis/cluster/{v1,v1beta1}`,
+`apis/placement/{v1,v1alpha1,v1beta1}`,
+`apis/kubefleet.dev/{placement,rollout}/v1alpha1`, and `test/apis/v1alpha1`.
+
+**Existing `AddToScheme(*runtime.Scheme) error` callers remain compatible.**
+The registered resource and list types, group/versions, and metadata registration
+are unchanged. This migration does not change CRDs or persisted objects.
+
+**The exported `SchemeBuilder` is not fully source-compatible.** Its concrete
+type changes from the controller-runtime builder pointer to
+`runtime.SchemeBuilder`. External consumers that depend on the old concrete type,
+object-based `Register`, `GroupVersion`, `RegisterAll`, or `Build` must migrate:
+
+- Replace `SchemeBuilder.Register(&MyType{}, &MyTypeList{})` with
+  `SchemeBuilder.Register(func(s *runtime.Scheme) error { ... })`; register the
+  objects using `s.AddKnownTypes(GroupVersion, &MyType{}, &MyTypeList{})` and call
+  `metav1.AddToGroupVersion(s, GroupVersion)` in that function.
+- Use the API package's exported `GroupVersion` instead of
+  `SchemeBuilder.GroupVersion`.
+- Replace `RegisterAll` with function registration, for example
+  `SchemeBuilder.Register(other.AddToScheme)`.
+- Replace `Build` with `runtime.NewScheme()` followed by `AddToScheme`, handling
+  its error. Update explicit builder types and chained `Register` calls:
+  `runtime.SchemeBuilder.Register` takes registration functions and returns no
+  value.
+
+Treat this as a Go source API migration, not an exactly API-compatible dependency
+bump.
+
 ## See also
 
 - [RELEASING.md](RELEASING.md) — how a release is cut and how to recover a

@@ -88,14 +88,6 @@ type ResourceEnvelopeList struct {
 	Items []ResourceEnvelope `json:"items"`
 }
 
-func init() {
-	SchemeBuilder.Register(
-		&ClusterResourceEnvelope{},
-		&ClusterResourceEnvelopeList{},
-		&ResourceEnvelope{},
-		&ResourceEnvelopeList{})
-}
-
 // +kubebuilder:object:generate=false
 // EnvelopeReader is an interface that allows retrieval of common information across all envelope CRs.
 type EnvelopeReader interface {

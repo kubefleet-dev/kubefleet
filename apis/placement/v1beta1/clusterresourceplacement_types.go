@@ -1830,7 +1830,3 @@ type ClusterResourcePlacementStatusList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []ClusterResourcePlacementStatus `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(&ClusterResourcePlacement{}, &ClusterResourcePlacementList{}, &ResourcePlacement{}, &ResourcePlacementList{}, &ClusterResourcePlacementStatus{}, &ClusterResourcePlacementStatusList{})
-}

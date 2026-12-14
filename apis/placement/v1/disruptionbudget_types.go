@@ -113,9 +113,3 @@ type ClusterResourcePlacementDisruptionBudgetList struct {
 	// Items is the list of PlacementDisruptionBudget objects.
 	Items []ClusterResourcePlacementDisruptionBudget `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(
-		&ClusterResourcePlacementDisruptionBudget{},
-		&ClusterResourcePlacementDisruptionBudgetList{})
-}

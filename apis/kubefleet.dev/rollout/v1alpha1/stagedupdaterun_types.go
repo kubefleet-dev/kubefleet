@@ -365,7 +365,3 @@ type ClusterStagedUpdateRunList struct {
 }
 
 // Set up the API types with the scheme builder.
-func init() {
-	SchemeBuilder.Register(&StagedUpdateRun{}, &StagedUpdateRunList{})
-	SchemeBuilder.Register(&ClusterStagedUpdateRun{}, &ClusterStagedUpdateRunList{})
-}

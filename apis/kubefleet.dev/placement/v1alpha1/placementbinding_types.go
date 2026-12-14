@@ -229,7 +229,3 @@ type ClusterPlacementBindingList struct {
 }
 
 // Set up the API types with the scheme builder.
-func init() {
-	SchemeBuilder.Register(&PlacementBinding{}, &PlacementBindingList{})
-	SchemeBuilder.Register(&ClusterPlacementBinding{}, &ClusterPlacementBindingList{})
-}

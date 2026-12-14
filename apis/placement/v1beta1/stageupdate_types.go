@@ -1004,10 +1004,3 @@ func (a *ApprovalRequestList) GetApprovalRequestObjs() []ApprovalRequestObj {
 	}
 	return objs
 }
-
-func init() {
-	SchemeBuilder.Register(
-		&ClusterStagedUpdateRun{}, &ClusterStagedUpdateRunList{}, &ClusterStagedUpdateStrategy{}, &ClusterStagedUpdateStrategyList{}, &ClusterApprovalRequest{}, &ClusterApprovalRequestList{},
-		&StagedUpdateRun{}, &StagedUpdateRunList{}, &StagedUpdateStrategy{}, &StagedUpdateStrategyList{}, &ApprovalRequest{}, &ApprovalRequestList{},
-	)
-}

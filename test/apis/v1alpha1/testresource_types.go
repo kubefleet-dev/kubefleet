@@ -63,7 +63,3 @@ type TestResourceList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []TestResource `json:"items"`
 }
-
-func init() {
-	SchemeBuilder.Register(&TestResource{}, &TestResourceList{})
-}
