@@ -45,3 +45,18 @@ The coordinating session relayed approval before implementation.
   without modifying repository scripts. Restored incidental formatter changes
   to generated import aliases; no API or dependency changes remain.
 - PR creation is explicitly on hold at the user's request.
+
+## Rebase onto upstream main (2026-12-14)
+
+- Rebased onto c928fed07086a0020c5c79636729957a8f270827.
+- Resolved the validation.go conflict by retaining the extracted membership
+  helper and upstream's wrapped user-error classification for stage cluster-count
+  mismatches. Added assertions for that classification in both resource scopes.
+- Passed `go vet ./pkg/controllers/updaterun` and
+  `./hack/tools/bin/golangci-lint-v2.13.2 run --fast-only ./pkg/controllers/updaterun/...`
+  in WSL. Normalized checkout-only CRLF formatting noise without including it
+  in the diff.
+- Passed `go test -v -race ./pkg/controllers/updaterun -count=1 -timeout=30m`
+  in WSL using Kubernetes 1.34.1 envtest assets via `KUBEBUILDER_ASSETS`.
+  All 136 integration specs passed with none skipped, along with the package's
+  unit tests.
