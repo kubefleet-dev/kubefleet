@@ -54,6 +54,7 @@ import (
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/cmd/hubagent/options"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils/authorization"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/writefile"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/clusterresourceoverride"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/clusterresourceplacement"
@@ -65,6 +66,7 @@ import (
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/pod"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/replicaset"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/resourceoverride"
+	"github.com/kubefleet-dev/kubefleet/pkg/webhook/resourceplacement"
 
 	fleetnetworkingv1alpha1 "go.goms.io/fleet-networking/api/v1alpha1"
 )
@@ -143,11 +145,29 @@ var AddToManagerFleetResourceValidator func(manager.Manager, []string, bool) err
 var AddToManagerMemberclusterValidator func(manager.Manager, bool)
 
 // AddToManager adds all Controllers to the Manager
-func AddToManager(m manager.Manager, config *Config) error {
+func AddToManager(m manager.Manager, config *Config, placementAuthorizer *authorization.PlacementAuthorizer, overrideAuthorizer *authorization.OverrideAuthorizer) error {
+	if placementAuthorizer == nil {
+		return fmt.Errorf("placement authorizer must not be nil")
+	}
+	if overrideAuthorizer == nil {
+		return fmt.Errorf("override authorizer must not be nil")
+	}
 	for _, f := range AddToManagerFuncs {
 		if err := f(m); err != nil {
 			return err
 		}
+	}
+	if err := clusterresourceplacement.Add(m, placementAuthorizer); err != nil {
+		return err
+	}
+	if err := resourceplacement.Add(m, placementAuthorizer); err != nil {
+		return err
+	}
+	if err := clusterresourceoverride.Add(m, overrideAuthorizer); err != nil {
+		return err
+	}
+	if err := resourceoverride.Add(m, overrideAuthorizer); err != nil {
+		return err
 	}
 	AddToManagerMemberclusterValidator(m, config.networkingAgentsEnabled)
 	return AddToManagerFleetResourceValidator(m, config.whiteListedUsers, config.denyModifyMemberClusterLabels)

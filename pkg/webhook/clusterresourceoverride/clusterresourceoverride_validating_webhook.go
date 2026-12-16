@@ -49,11 +49,12 @@ type clusterResourceOverrideValidator struct {
 }
 
 // Add registers the webhook for K8s built-in object types.
-func Add(mgr manager.Manager) error {
+func Add(mgr manager.Manager, authorizer validator.OverrideAuthorizer) error {
 	hookServer := mgr.GetWebhookServer()
 	hookServer.Register(ValidationPath, &webhook.Admission{Handler: &clusterResourceOverrideValidator{
-		client:  mgr.GetAPIReader(),
-		decoder: admission.NewDecoder(mgr.GetScheme()),
+		client:     mgr.GetAPIReader(),
+		decoder:    admission.NewDecoder(mgr.GetScheme()),
+		authorizer: authorizer,
 	}})
 	return nil
 }
