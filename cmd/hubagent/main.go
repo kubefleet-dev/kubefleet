@@ -53,6 +53,7 @@ import (
 	"github.com/kubefleet-dev/kubefleet/cmd/hubagent/workload"
 	"github.com/kubefleet-dev/kubefleet/pkg/admissionpolicymanager"
 	mcv1beta1 "github.com/kubefleet-dev/kubefleet/pkg/controllers/membercluster/v1beta1"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils/authorization"
 	readiness "github.com/kubefleet-dev/kubefleet/pkg/utils/informer/readiness"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/validator"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook"
@@ -193,42 +194,6 @@ func main() {
 		exitWithErrorFunc()
 	}
 
-	if opts.WebhookAndAdmissionPolicyOpts.EnableWebhooks {
-		// Generate webhook configuration with certificates
-		webhookConfig, err := webhook.NewWebhookConfigFromOptions(mgr, opts, FleetWebhookPort)
-		if err != nil {
-			klog.ErrorS(err, "unable to create webhook config")
-			exitWithErrorFunc()
-		}
-
-		// Setup webhooks with the manager
-		if err := SetupWebhook(mgr, webhookConfig); err != nil {
-			klog.ErrorS(err, "unable to set up webhook")
-			exitWithErrorFunc()
-		}
-
-		// Add webhook server readiness check to ensure the pod is not marked ready until
-		// the webhook HTTPS listener is actually serving. This uses controller-runtime's
-		// built-in StartedChecker which verifies the server is listening on the port.
-		if err := mgr.AddReadyzCheck("webhook-server", mgr.GetWebhookServer().StartedChecker()); err != nil {
-			klog.ErrorS(err, "unable to set up webhook server readiness check")
-			exitWithErrorFunc()
-		}
-
-		// When using cert-manager, add a readiness check to ensure CA bundles are injected before marking ready.
-		// This prevents the pod from accepting traffic before cert-manager has populated the webhook CA bundles,
-		// which would cause webhook calls to fail.
-		if opts.WebhookAndAdmissionPolicyOpts.UseCertManager {
-			if err := mgr.AddReadyzCheck("cert-manager-ca-injection", func(req *http.Request) error {
-				return webhookConfig.CheckCAInjection(req.Context())
-			}); err != nil {
-				klog.ErrorS(err, "unable to set up cert-manager CA injection readiness check")
-				exitWithErrorFunc()
-			}
-			klog.V(2).InfoS("Added cert-manager CA injection readiness check")
-		}
-	}
-
 	ctx := ctrl.SetupSignalHandler()
 
 	if opts.WebhookAndAdmissionPolicyOpts.EnableAdmissionPolicyManager {
@@ -277,6 +242,40 @@ func main() {
 		exitWithErrorFunc()
 	}
 
+	if opts.WebhookAndAdmissionPolicyOpts.EnableWebhooks {
+		// The selected-resource authorizers use resource eligibility and informer state configured by SetupControllers.
+		webhookConfig, err := webhook.NewWebhookConfigFromOptions(mgr, opts, FleetWebhookPort)
+		if err != nil {
+			klog.ErrorS(err, "unable to create webhook config")
+			exitWithErrorFunc()
+		}
+		if err := SetupWebhook(mgr, webhookConfig); err != nil {
+			klog.ErrorS(err, "unable to set up webhook")
+			exitWithErrorFunc()
+		}
+
+		// Add webhook server readiness check to ensure the pod is not marked ready until
+		// the webhook HTTPS listener is actually serving. This uses controller-runtime's
+		// built-in StartedChecker which verifies the server is listening on the port.
+		if err := mgr.AddReadyzCheck("webhook-server", mgr.GetWebhookServer().StartedChecker()); err != nil {
+			klog.ErrorS(err, "unable to set up webhook server readiness check")
+			exitWithErrorFunc()
+		}
+
+		// When using cert-manager, add a readiness check to ensure CA bundles are injected before marking ready.
+		// This prevents the pod from accepting traffic before cert-manager has populated the webhook CA bundles,
+		// which would cause webhook calls to fail.
+		if opts.WebhookAndAdmissionPolicyOpts.UseCertManager {
+			if err := mgr.AddReadyzCheck("cert-manager-ca-injection", func(req *http.Request) error {
+				return webhookConfig.CheckCAInjection(req.Context())
+			}); err != nil {
+				klog.ErrorS(err, "unable to set up cert-manager CA injection readiness check")
+				exitWithErrorFunc()
+			}
+			klog.V(2).InfoS("Added cert-manager CA injection readiness check")
+		}
+	}
+
 	// Add readiness check for dynamic informer cache AFTER controllers are set up.
 	// This ensures the discovery cache is populated before the hub agent is marked ready,
 	// which is critical for all controllers that rely on dynamic resource discovery.
@@ -305,11 +304,29 @@ func main() {
 
 // SetupWebhook registers the webhook config and webhook handlers with the manager.
 func SetupWebhook(mgr manager.Manager, webhookConfig *webhook.Config) error {
+	reviewer, err := authorization.NewReviewer(mgr.GetClient(), mgr.GetRESTMapper(), authorization.DefaultMaxConcurrentReviews)
+	if err != nil {
+		return fmt.Errorf("failed to create selected-resource authorization reviewer: %w", err)
+	}
+	placementAuthorizer, err := authorization.NewPlacementAuthorizer(
+		mgr.GetRESTMapper(),
+		reviewer,
+		validator.ResourceEligibilityChecker,
+		mgr.GetAPIReader(),
+		validator.ResourceInformer,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create placement authorizer: %w", err)
+	}
+	overrideAuthorizer, err := authorization.NewOverrideAuthorizer(mgr.GetRESTMapper(), reviewer, validator.ResourceInformer)
+	if err != nil {
+		return fmt.Errorf("failed to create override authorizer: %w", err)
+	}
 	if err := mgr.Add(webhookConfig); err != nil {
 		klog.ErrorS(err, "unable to add WebhookConfig")
 		return err
 	}
-	if err := webhook.AddToManager(mgr, webhookConfig); err != nil {
+	if err := webhook.AddToManager(mgr, webhookConfig, placementAuthorizer, overrideAuthorizer); err != nil {
 		klog.ErrorS(err, "unable to register webhooks to the manager")
 		return err
 	}

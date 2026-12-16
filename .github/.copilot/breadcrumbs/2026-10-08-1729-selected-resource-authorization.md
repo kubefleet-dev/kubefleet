@@ -52,21 +52,20 @@
 - [ ] Add CRO and RO webhook tests for patch, delete, escalate, bind, namespaced scope, update reauthorization, and fail-closed behavior.
 - **Success criterion:** Overrides cannot mutate, suppress, escalate, or bind selected RBAC resources beyond the requester's direct authority.
 
-### Phase 4: Wiring, RBAC, and rollout
+### Phase 4: Wiring and RBAC
 
-- [ ] Add a default-enabled hub-agent feature flag that can temporarily disable selected-resource authorization.
-- [ ] Pass the RESTMapper, uncached/live resource reader, and SAR client into all four validating webhooks.
-- [ ] Grant the hub-agent service account `create` on `authorization.k8s.io/subjectaccessreviews`.
-- [ ] Update directly related Helm values and user-facing flag documentation.
-- **Success criterion:** Default installations enforce authorization, while operators have an explicit temporary rollback switch.
+- [x] Construct one reviewer and the placement and override authorizers after controller setup, then pass them into all four validating webhooks.
+- [x] Grant the hub-agent service account `create` on `authorization.k8s.io/subjectaccessreviews`.
+- [x] Document the new user permissions and SAR requirement in the hub-agent chart README.
+- **Success criterion:** Default installations enforce authorization using the hub-agent's SAR permission.
 
 ### Phase 5: Verification
 
-- [ ] Run formatting and focused authorization, webhook, and option tests.
-- [ ] Run the smallest relevant integration tests using real Kubernetes RBAC authorization.
+- [x] Run formatting and focused authorization, webhook, and option tests.
+- [ ] Run the end-to-end test using real Kubernetes RBAC authorization.
 - [ ] Add focused RP/CRP webhook authorization wiring and update-gating coverage.
-- [ ] Run `make reviewable` before submission.
-- [ ] Update this breadcrumb with implementation details, changed files, and validation results.
+- [x] Run `make reviewable` before submission.
+- [x] Update this breadcrumb with implementation details, changed files, and validation results.
 - **Success criterion:** Focused and repository-required checks pass with no authorization bypass or unrelated behavior regression.
 
 ## Decisions
@@ -78,7 +77,7 @@
 5. Delete overrides require `delete`; JSONPatch overrides require `patch`.
 6. CRP/RP creates and spec-changing updates authorize the complete selected set using the current requester's identity. Unchanged-spec updates skip selected-resource authorization but still undergo existing validation. Override updates retain every-update reauthorization.
 7. Finalizer removal during deletion bypasses selected-resource authorization.
-8. Enforcement is enabled by default behind a temporary disable flag.
+8. Enforcement is always enabled when webhooks are enabled; no temporary disable flag is provided.
 
 ## Non-goals
 
@@ -88,15 +87,11 @@
 
 ## Status
 
-Plan approved by the user. Phase 1 and the Phase 2a RP-only slice are complete on
-`feat/selected-resource-authorization-phase-2`. Phase 2b authorizer logic and unit
-tests are complete on `feat/selected-resource-authorization-crp`; Phases 3-5 remain.
-On October 19, the user requested a smaller review scope. The full implementation
-is preserved in pushed commit `e640d9b2`; the follow-up slice retains RP only.
-
-Phase 2a merged as kubefleet-dev/kubefleet#988. Phase 2b is based on that merged RP
-implementation. Production webhook wiring, SAR RBAC, and the default-on flag
-remain Phase 4.
+Plan approved by the user. Phases 1-3 are implemented in the merged authorization
+PRs. The December 16, 2026 follow-up branch
+`feat/wire-selected-resource-authorization` completes Phase 4 and adds real-RBAC
+end-to-end coverage. `make reviewable`, focused Go tests, and E2E package
+compilation passed; the E2E test itself was not run locally.
 
 ## Phase 2a implementation details
 
@@ -119,8 +114,8 @@ remain Phase 4.
 - Defer CRP production wiring and webhook tests. Its handler passes nil to the shared
   authorization parameter, preserving existing behavior. The controller's resource
   selector resolver is unchanged.
-- Production registration still does not inject the RP authorizer. Default-on
-  enforcement, rollout wiring, and SAR RBAC remain Phase 4.
+- Production registration did not inject the RP authorizer at this phase; Phase 4
+  now wires the placement authorizer into both CRP and RP handlers.
 
 ## Phase 2b implementation details
 

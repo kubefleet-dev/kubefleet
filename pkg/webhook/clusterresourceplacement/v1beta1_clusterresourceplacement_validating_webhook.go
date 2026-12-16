@@ -36,13 +36,17 @@ var (
 )
 
 type clusterResourcePlacementValidator struct {
-	decoder webhook.AdmissionDecoder
+	decoder    webhook.AdmissionDecoder
+	authorizer validator.PlacementAuthorizer
 }
 
 // Add registers the webhook for K8s built-in object types.
-func Add(mgr manager.Manager) error {
+func Add(mgr manager.Manager, authorizer validator.PlacementAuthorizer) error {
 	hookServer := mgr.GetWebhookServer()
-	hookServer.Register(ValidationPath, &webhook.Admission{Handler: &clusterResourcePlacementValidator{admission.NewDecoder(mgr.GetScheme())}})
+	hookServer.Register(ValidationPath, &webhook.Admission{Handler: &clusterResourcePlacementValidator{
+		decoder:    admission.NewDecoder(mgr.GetScheme()),
+		authorizer: authorizer,
+	}})
 	return nil
 }
 
@@ -65,5 +69,5 @@ func (v *clusterResourcePlacementValidator) Handle(ctx context.Context, req admi
 		// validateFunc
 		func(obj placementv1beta1.PlacementObj) error {
 			return validator.ValidateClusterResourcePlacement(obj.(*placementv1beta1.ClusterResourcePlacement))
-		}, nil)
+		}, v.authorizer)
 }
