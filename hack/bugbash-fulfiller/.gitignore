@@ -1,0 +1,3 @@
+# Your own settings, and kubeconfigs, tokens and results.
+env.local.sh
+out/
