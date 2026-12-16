@@ -41,15 +41,17 @@ func (a *stubPlacementAuthorizer) Authorize(context.Context, authenticationv1.Us
 	return a.result
 }
 
+// outcome captures the admission response fields that the handler tests compare.
+type outcome struct {
+	Allowed bool
+	Code    int32
+	Message string
+}
+
 func TestHandlePlacementValidationAuthorizationDecision(t *testing.T) {
 	const denialReason = "requester cannot get selected resources"
 	reviewErr := errors.New("authorization API unavailable")
 	validationErr := errors.New("NamespaceWithResourceSelectors requires a namespace selected by name")
-	type outcome struct {
-		Allowed bool
-		Code    int32
-		Message string
-	}
 	tests := []struct {
 		name   string
 		result authorization.Result
@@ -134,5 +136,41 @@ func TestHandlePlacementValidationAuthorizationDecision(t *testing.T) {
 				t.Errorf("HandlePlacementValidation() mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestHandlePlacementValidationAuthorizesUpdateFromInvalidPlacement(t *testing.T) {
+	const denialReason = "requester cannot get selected resources"
+	oldRP := &placementv1beta1.ResourcePlacement{
+		Spec: placementv1beta1.PlacementSpec{
+			ResourceSelectors: []placementv1beta1.ResourceSelectorTerm{{Version: "v1", Kind: "ConfigMap", Name: "old"}},
+		},
+	}
+	newRP := oldRP.DeepCopy()
+	newRP.Spec.ResourceSelectors[0].Name = "new"
+
+	response := HandlePlacementValidation(
+		context.Background(),
+		admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{Operation: admissionv1.Update}},
+		nil,
+		"RP",
+		func(admission.Request, webhook.AdmissionDecoder) (placementv1beta1.PlacementObj, error) {
+			return newRP, nil
+		},
+		func(admission.Request, webhook.AdmissionDecoder) (placementv1beta1.PlacementObj, error) {
+			return oldRP, nil
+		},
+		func(placement placementv1beta1.PlacementObj) error {
+			if placement == oldRP {
+				return errors.New("the old placement is invalid")
+			}
+			return nil
+		},
+		&stubPlacementAuthorizer{result: authorization.Result{Decision: authorization.DecisionDenied, DenialReason: denialReason}},
+	)
+	got := outcome{Allowed: response.Allowed, Code: response.Result.Code, Message: response.Result.Message}
+	want := outcome{Code: http.StatusForbidden, Message: denialReason}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("HandlePlacementValidation() mismatch (-want +got):\n%s", diff)
 	}
 }
