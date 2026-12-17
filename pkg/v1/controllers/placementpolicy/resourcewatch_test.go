@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/keys"
@@ -101,6 +102,9 @@ func drain(t *testing.T, start func(context.Context, workqueue.TypedRateLimiting
 func TestEnqueuePoliciesSelecting(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
 	selecting := []kfplacementv1alpha1.ResourceSelector{{Kind: "ConfigMap", Name: "app"}}
