@@ -17,14 +17,336 @@ limitations under the License.
 package updaterun
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils/defaulter"
 )
+
+func TestValidateResume(t *testing.T) {
+	type inputs struct {
+		run       placementv1beta1.UpdateRunObj
+		placement placementv1beta1.PlacementObj
+		policy    placementv1beta1.PolicySnapshotObj
+		binding   placementv1beta1.BindingObj
+		clusters  []*clusterv1beta1.MemberCluster
+	}
+	tests := []struct {
+		name        string
+		mutate      func(*inputs)
+		wantStage   int
+		wantDeleted bool
+		wantErr     string
+		wantAborted bool
+		wantUserErr bool
+	}{
+		{name: "start first stage"},
+		{
+			name: "resume active stage",
+			mutate: func(in *inputs) {
+				in.run.GetUpdateRunStatus().StagesStatus[0].Conditions = []metav1.Condition{
+					generateTrueCondition(in.run, placementv1beta1.StageUpdatingConditionProgressing),
+				}
+			},
+		},
+		{
+			name: "advance to deletion",
+			mutate: func(in *inputs) {
+				stage := &in.run.GetUpdateRunStatus().StagesStatus[0]
+				stage.Conditions = []metav1.Condition{generateTrueCondition(in.run, placementv1beta1.StageUpdatingConditionSucceeded)}
+				stage.Clusters[0].Conditions = []metav1.Condition{generateTrueCondition(in.run, placementv1beta1.ClusterUpdatingConditionSucceeded)}
+			},
+			wantStage: 1,
+		},
+		{
+			name: "completed deletion",
+			mutate: func(in *inputs) {
+				status := in.run.GetUpdateRunStatus()
+				status.StagesStatus[0].Conditions = []metav1.Condition{generateTrueCondition(in.run, placementv1beta1.StageUpdatingConditionSucceeded)}
+				status.StagesStatus[0].Clusters[0].Conditions = []metav1.Condition{generateTrueCondition(in.run, placementv1beta1.ClusterUpdatingConditionSucceeded)}
+				status.DeletionStageStatus.Conditions = []metav1.Condition{generateTrueCondition(in.run, placementv1beta1.StageUpdatingConditionSucceeded)}
+			},
+			wantStage: -1,
+		},
+		{
+			name: "changed apply strategy",
+			mutate: func(in *inputs) {
+				in.placement.GetPlacementSpec().Strategy.ApplyStrategy.Type = placementv1beta1.ApplyStrategyTypeReportDiff
+			},
+			wantErr:     "the applyStrategy in the updateRun is outdated",
+			wantAborted: true,
+			wantUserErr: true,
+		},
+		{
+			name: "changed policy index",
+			mutate: func(in *inputs) {
+				in.policy.GetLabels()[placementv1beta1.PolicyIndexLabel] = "2"
+			},
+			wantErr:     "the policy snapshot index used in the updateRun is outdated, latest: 2, recorded: 1",
+			wantAborted: true,
+		},
+		{
+			name: "changed PickN count",
+			mutate: func(in *inputs) {
+				in.policy.GetAnnotations()[placementv1beta1.NumberOfClustersAnnotation] = "2"
+			},
+			wantErr:     "the cluster count initialized in the updateRun is outdated, latest: 2, recorded: 1",
+			wantAborted: true,
+		},
+		{
+			name: "changed PickFixed count",
+			mutate: func(in *inputs) {
+				in.policy.GetPolicySnapshotSpec().Policy = &placementv1beta1.PlacementPolicy{
+					PlacementType: placementv1beta1.PickFixedPlacementType,
+					ClusterNames:  []string{"cluster-1", "cluster-2"},
+				}
+			},
+			wantErr:     "the cluster count initialized in the updateRun is outdated, latest: 2, recorded: 1",
+			wantAborted: true,
+		},
+		{
+			name: "policy count differs from selected bindings",
+			mutate: func(in *inputs) {
+				in.run.GetUpdateRunStatus().PolicyObservedClusterCount = 2
+				in.policy.GetAnnotations()[placementv1beta1.NumberOfClustersAnnotation] = "2"
+			},
+			wantErr:     "the number of selected bindings 1 is not equal to the observed cluster count 2",
+			wantAborted: true,
+		},
+		{
+			name: "PickAll count comes from bindings",
+			mutate: func(in *inputs) {
+				in.policy.GetPolicySnapshotSpec().Policy.PlacementType = placementv1beta1.PickAllPlacementType
+			},
+		},
+		{
+			name: "nil policy defaults to PickAll",
+			mutate: func(in *inputs) {
+				in.policy.GetPolicySnapshotSpec().Policy = nil
+			},
+		},
+		{
+			name: "current bound binding is selected",
+			mutate: func(in *inputs) {
+				in.binding.GetBindingSpec().State = placementv1beta1.BindingStateBound
+			},
+		},
+		{
+			name: "old scheduled binding retries",
+			mutate: func(in *inputs) {
+				in.binding.GetBindingSpec().SchedulingPolicySnapshotName = "old-policy"
+			},
+			wantErr: "has state Scheduled, we might observe a transient state, need retry",
+		},
+		{
+			name: "old bound binding retries",
+			mutate: func(in *inputs) {
+				in.binding.GetBindingSpec().SchedulingPolicySnapshotName = "old-policy"
+				in.binding.GetBindingSpec().State = placementv1beta1.BindingStateBound
+			},
+			wantErr: "has state Bound, we might observe a transient state, need retry",
+		},
+		{
+			name: "current unscheduled binding is deleted",
+			mutate: func(in *inputs) {
+				in.policy.GetPolicySnapshotSpec().Policy.PlacementType = placementv1beta1.PickAllPlacementType
+				in.binding.GetBindingSpec().State = placementv1beta1.BindingStateUnscheduled
+				status := in.run.GetUpdateRunStatus()
+				status.StagesStatus[0].Clusters = nil
+				status.DeletionStageStatus.Clusters = []placementv1beta1.ClusterUpdatingStatus{{ClusterName: "cluster-1"}}
+				status.PolicyObservedClusterCount = 0
+			},
+			wantDeleted: true,
+		},
+		{
+			name: "old unscheduled binding is deleted",
+			mutate: func(in *inputs) {
+				in.policy.GetPolicySnapshotSpec().Policy.PlacementType = placementv1beta1.PickAllPlacementType
+				in.binding.GetBindingSpec().State = placementv1beta1.BindingStateUnscheduled
+				in.binding.GetBindingSpec().SchedulingPolicySnapshotName = "old-policy"
+				status := in.run.GetUpdateRunStatus()
+				status.StagesStatus[0].Clusters = nil
+				status.DeletionStageStatus.Clusters = []placementv1beta1.ClusterUpdatingStatus{{ClusterName: "cluster-1"}}
+				status.PolicyObservedClusterCount = 0
+			},
+			wantDeleted: true,
+		},
+		{
+			name: "recorded stage name differs",
+			mutate: func(in *inputs) {
+				in.run.GetUpdateRunStatus().StagesStatus[0].StageName = "old-stage"
+			},
+			wantErr:     "index `0` stage name in the updateRun has changed, new: stage, existing: old-stage",
+			wantAborted: true,
+		},
+		{
+			name: "recorded stage cluster count differs",
+			mutate: func(in *inputs) {
+				in.run.GetUpdateRunStatus().StagesStatus[0].Clusters = nil
+			},
+			wantErr:     "the number of clusters in index `0` stage has changed, new: 1, existing: 0",
+			wantAborted: true,
+			wantUserErr: true,
+		},
+		{
+			name: "recorded stage cluster differs",
+			mutate: func(in *inputs) {
+				in.run.GetUpdateRunStatus().StagesStatus[0].Clusters[0].ClusterName = "old-cluster"
+			},
+			wantErr:     "the `0` cluster in the `0` stage has changed, new: cluster-1, existing: old-cluster",
+			wantAborted: true,
+		},
+		{
+			name: "live labels still determine membership",
+			mutate: func(in *inputs) {
+				in.clusters[0].Labels["region"] = "other"
+			},
+			wantErr:     "some clusters are not placed in any stage",
+			wantAborted: true,
+		},
+		{
+			name: "live sorting labels are still validated",
+			mutate: func(in *inputs) {
+				key := "order"
+				in.run.GetUpdateRunStatus().UpdateStrategySnapshot.Stages[0].SortingLabelKey = &key
+				in.clusters[0].Labels[key] = "not-an-integer"
+			},
+			wantErr:     "the sorting label `order:not-an-integer` on cluster `cluster-1` is not valid",
+			wantAborted: true,
+		},
+	}
+
+	for _, namespace := range []string{"", "test-namespace"} {
+		for _, tt := range tests {
+			t.Run(namespace+"/"+tt.name, func(t *testing.T) {
+				scheme := runtime.NewScheme()
+				if err := placementv1beta1.AddToScheme(scheme); err != nil {
+					t.Fatal(err)
+				}
+				if err := clusterv1beta1.AddToScheme(scheme); err != nil {
+					t.Fatal(err)
+				}
+				var in inputs
+				if namespace == "" {
+					in.run = &placementv1beta1.ClusterStagedUpdateRun{}
+					in.placement = &placementv1beta1.ClusterResourcePlacement{}
+					in.policy = &placementv1beta1.ClusterSchedulingPolicySnapshot{}
+					in.binding = &placementv1beta1.ClusterResourceBinding{}
+				} else {
+					in.run = &placementv1beta1.StagedUpdateRun{}
+					in.placement = &placementv1beta1.ResourcePlacement{}
+					in.policy = &placementv1beta1.SchedulingPolicySnapshot{}
+					in.binding = &placementv1beta1.ResourceBinding{}
+				}
+				for _, obj := range []client.Object{in.run, in.placement, in.policy, in.binding} {
+					obj.SetNamespace(namespace)
+					obj.SetGeneration(1)
+				}
+				in.run.SetName("run")
+				in.run.GetUpdateRunSpec().PlacementName = "placement"
+				in.placement.SetName("placement")
+				in.placement.GetPlacementSpec().Strategy.Type = placementv1beta1.ExternalRolloutStrategyType
+				defaulter.SetPlacementDefaults(in.placement)
+				in.policy.SetName("policy")
+				in.policy.SetLabels(map[string]string{
+					placementv1beta1.PlacementTrackingLabel: "placement",
+					placementv1beta1.IsLatestSnapshotLabel:  "true",
+					placementv1beta1.PolicyIndexLabel:       "1",
+				})
+				in.policy.SetAnnotations(map[string]string{placementv1beta1.NumberOfClustersAnnotation: "1"})
+				in.policy.GetPolicySnapshotSpec().Policy = &placementv1beta1.PlacementPolicy{PlacementType: placementv1beta1.PickNPlacementType}
+				in.policy.SetConditions(metav1.Condition{
+					Type: string(placementv1beta1.PolicySnapshotScheduled), Status: metav1.ConditionTrue, ObservedGeneration: 1,
+				})
+				in.binding.SetName("binding")
+				in.binding.SetLabels(map[string]string{placementv1beta1.PlacementTrackingLabel: "placement"})
+				*in.binding.GetBindingSpec() = placementv1beta1.ResourceBindingSpec{
+					State: placementv1beta1.BindingStateScheduled, TargetCluster: "cluster-1", SchedulingPolicySnapshotName: "policy",
+				}
+				in.clusters = []*clusterv1beta1.MemberCluster{{
+					ObjectMeta: metav1.ObjectMeta{Name: "cluster-1", Labels: map[string]string{"region": "test"}},
+				}}
+				concurrency := intstr.FromInt(1)
+				*in.run.GetUpdateRunStatus() = placementv1beta1.UpdateRunStatus{
+					ApplyStrategy:              in.placement.GetPlacementSpec().Strategy.ApplyStrategy.DeepCopy(),
+					PolicySnapshotIndexUsed:    "1",
+					PolicyObservedClusterCount: 1,
+					UpdateStrategySnapshot: &placementv1beta1.UpdateStrategySpec{
+						Stages: []placementv1beta1.StageConfig{{
+							Name: "stage", MaxConcurrency: &concurrency,
+							LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"region": "test"}},
+						}},
+					},
+					StagesStatus: []placementv1beta1.StageUpdatingStatus{{
+						StageName: "stage", Clusters: []placementv1beta1.ClusterUpdatingStatus{{ClusterName: "cluster-1"}},
+					}},
+					DeletionStageStatus: &placementv1beta1.StageUpdatingStatus{StageName: "delete"},
+				}
+				if tt.mutate != nil {
+					tt.mutate(&in)
+				}
+				before := in.run.DeepCopyObject()
+				objs := []client.Object{in.placement, in.policy, in.binding}
+				for _, cluster := range in.clusters {
+					objs = append(objs, cluster)
+				}
+				r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()}
+				gotStage, gotSelected, gotDeleted, err := r.validate(context.Background(), in.run)
+				if diff := cmp.Diff(before, in.run); diff != "" {
+					t.Fatalf("validate() mutated run (-want +got):\n%s", diff)
+				}
+				if tt.wantErr != "" {
+					if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+						t.Fatalf("validate() error = %v, want %q", err, tt.wantErr)
+					}
+					if errors.Is(err, errStagedUpdatedAborted) != tt.wantAborted {
+						t.Errorf("validate() aborted = %v, want %v", errors.Is(err, errStagedUpdatedAborted), tt.wantAborted)
+					}
+					if tt.wantUserErr && !errors.Is(err, controller.ErrUserError) {
+						t.Errorf("validate() error = %v, want wrapped user error", err)
+					}
+					if gotStage != -1 || gotSelected != nil || gotDeleted != nil {
+						t.Errorf("validate() = (%d, %v, %v), want (-1, nil, nil)", gotStage, gotSelected, gotDeleted)
+					}
+					return
+				}
+				if err != nil || gotStage != tt.wantStage {
+					t.Fatalf("validate() = (%d, %v), want (%d, nil)", gotStage, err, tt.wantStage)
+				}
+				wantSelected, wantDeleted := []string{"binding"}, []string(nil)
+				if tt.wantDeleted {
+					wantSelected, wantDeleted = nil, []string{"binding"}
+				}
+				bindingNames := func(bindings []placementv1beta1.BindingObj) []string {
+					var names []string
+					for _, binding := range bindings {
+						names = append(names, binding.GetName())
+					}
+					return names
+				}
+				if diff := cmp.Diff(wantSelected, bindingNames(gotSelected)); diff != "" {
+					t.Errorf("validate() selected bindings mismatch (-want +got):\n%s", diff)
+				}
+				if diff := cmp.Diff(wantDeleted, bindingNames(gotDeleted)); diff != "" {
+					t.Errorf("validate() deleted bindings mismatch (-want +got):\n%s", diff)
+				}
+			})
+		}
+	}
+}
 
 func TestValidateClusterUpdatingStatus(t *testing.T) {
 	updateRun := &placementv1beta1.ClusterStagedUpdateRun{
