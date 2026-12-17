@@ -103,6 +103,20 @@ func (r *Reconciler) Reconcile(ctx context.Context, req controllerruntime.Reques
 		return controllerruntime.Result{}, controller.NewAPIServerError(true, err)
 	}
 
+	if utils.IsReservedNamespace(resourceBinding.GetNamespace()) {
+		klog.InfoS("Ignoring binding in a reserved namespace", "binding", bindingRef)
+		if !meta.SetStatusCondition(&resourceBinding.GetBindingStatus().Conditions, metav1.Condition{
+			Type:               string(fleetv1beta1.ResourceBindingWorkSynchronized),
+			Status:             metav1.ConditionFalse,
+			Reason:             "ReservedNamespace",
+			Message:            "Work cannot be synchronized for a binding in a reserved namespace",
+			ObservedGeneration: resourceBinding.GetGeneration(),
+		}) {
+			return controllerruntime.Result{}, nil
+		}
+		return controllerruntime.Result{}, r.updateBindingStatusWithRetry(ctx, resourceBinding)
+	}
+
 	// handle the case the binding is deleting
 	if resourceBinding.GetDeletionTimestamp() != nil {
 		return r.handleDelete(ctx, resourceBinding)

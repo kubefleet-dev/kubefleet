@@ -76,6 +76,32 @@ func serviceScheme(t *testing.T) *runtime.Scheme {
 	return scheme
 }
 
+func TestReconcileReservedNamespace(t *testing.T) {
+	ctx := context.Background()
+	now := metav1.NewTime(time.Now().Truncate(time.Second))
+	placement := &fleetv1beta1.ResourcePlacement{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "test-placement",
+			Namespace:         "kube-system",
+			DeletionTimestamp: &now,
+			Finalizers:        []string{fleetv1beta1.PlacementCleanupFinalizer},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(serviceScheme(t)).WithObjects(placement).Build()
+	r := &Reconciler{Client: c, Recorder: events.NewFakeRecorder(1)}
+	key := client.ObjectKeyFromObject(placement)
+	if result, err := r.Reconcile(ctx, key.String()); err != nil || result != (ctrl.Result{}) {
+		t.Fatalf("Reconcile(%v) = (%v, %v), want no requeue or error", key, result, err)
+	}
+	var got fleetv1beta1.ResourcePlacement
+	if err := c.Get(ctx, key, &got); err != nil {
+		t.Fatalf("Get(%v) = %v, want the placement to remain untouched", key, err)
+	}
+	if diff := cmp.Diff(placement, &got, cmpopts.IgnoreFields(metav1.ObjectMeta{}, "ResourceVersion")); diff != "" {
+		t.Errorf("Placement changed during reconcile (-want +got):\n%s", diff)
+	}
+}
+
 func placementPolicyForTest() *fleetv1beta1.PlacementPolicy {
 	return &fleetv1beta1.PlacementPolicy{
 		PlacementType:    fleetv1beta1.PickNPlacementType,
