@@ -45,38 +45,48 @@ import (
 func (r *Reconciler) initialize(
 	ctx context.Context,
 	updateRun placementv1beta1.UpdateRunObj,
-) ([]placementv1beta1.BindingObj, []placementv1beta1.BindingObj, error) {
+) error {
 	// Validate the Placement object referenced by the UpdateRun.
-	placement, placementNamespacedName, err := r.validatePlacement(ctx, updateRun)
+	placement, placementNamespacedName, err := validatePlacement(ctx, r.Client, updateRun)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	updateRun.GetUpdateRunStatus().ApplyStrategy = placement.GetPlacementSpec().Strategy.ApplyStrategy
+	status := updateRun.GetUpdateRunStatus()
+	status.ApplyStrategy = placement.GetPlacementSpec().Strategy.ApplyStrategy
 	// Record the latest policy snapshot associated with the placement.
-	latestPolicySnapshot, _, err := r.determinePolicySnapshot(ctx, placementNamespacedName, updateRun)
+	latestPolicySnapshot, policyIndex, clusterCount, err := readPolicySnapshot(ctx, r.Client, placementNamespacedName, updateRun)
+	if policyIndex != "" {
+		status.PolicySnapshotIndexUsed = policyIndex
+	}
 	if err != nil {
-		return nil, nil, err
+		return err
+	}
+	status.PolicyObservedClusterCount = clusterCount
+	if !condition.IsConditionStatusTrue(latestPolicySnapshot.GetCondition(string(placementv1beta1.PolicySnapshotScheduled)), latestPolicySnapshot.GetGeneration()) {
+		scheduleErr := fmt.Errorf("policy snapshot `%s` not fully scheduled yet", latestPolicySnapshot.GetName())
+		klog.ErrorS(scheduleErr, "The policy snapshot is not scheduled successfully", "placement", placementNamespacedName, "updateRun", klog.KObj(updateRun))
+		return fmt.Errorf("%w: %s", errValidationFailed, scheduleErr.Error())
 	}
 	// Collect the scheduled clusters by the corresponding placement with the latest policy snapshot.
 	scheduledBindings, toBeDeletedBindings, err := r.collectScheduledClusters(ctx, placementNamespacedName, latestPolicySnapshot, updateRun)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 
 	// Compute the stages based on the UpdateStrategy.
 	if err := r.generateStagesByStrategy(ctx, scheduledBindings, toBeDeletedBindings, updateRun); err != nil {
-		return nil, nil, err
+		return err
 	}
 	// Record the override snapshots associated with each cluster.
 	if err := r.recordOverrideSnapshots(ctx, placement, updateRun); err != nil {
-		return nil, nil, err
+		return err
 	}
 
-	return scheduledBindings, toBeDeletedBindings, r.recordInitializationSucceeded(ctx, updateRun)
+	return r.recordInitializationSucceeded(ctx, updateRun)
 }
 
 // validatePlacement validates the Placement object referenced by the UpdateRun.
-func (r *Reconciler) validatePlacement(ctx context.Context, updateRun placementv1beta1.UpdateRunObj) (placementv1beta1.PlacementObj, types.NamespacedName, error) {
+func validatePlacement(ctx context.Context, reader client.Reader, updateRun placementv1beta1.UpdateRunObj) (placementv1beta1.PlacementObj, types.NamespacedName, error) {
 	updateRunRef := klog.KObj(updateRun)
 	placementName := updateRun.GetUpdateRunSpec().PlacementName
 
@@ -87,7 +97,7 @@ func (r *Reconciler) validatePlacement(ctx context.Context, updateRun placementv
 	}
 
 	// Fetch the placement object.
-	placement, err := controller.FetchPlacementFromNamespacedName(ctx, r.Client, placementKey)
+	placement, err := controller.FetchPlacementFromNamespacedName(ctx, reader, placementKey)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			placementNotFoundErr := controller.NewUserError(fmt.Errorf("parent placement not found"))
@@ -113,17 +123,17 @@ func (r *Reconciler) validatePlacement(ctx context.Context, updateRun placementv
 	return placement, placementKey, nil
 }
 
-// determinePolicySnapshot retrieves the latest policy snapshot associated with the Placement,
-// and validates it and records it in the UpdateRun status.
-func (r *Reconciler) determinePolicySnapshot(
+// readPolicySnapshot retrieves the latest policy revision and requested cluster count (-1 for PickAll).
+func readPolicySnapshot(
 	ctx context.Context,
+	reader client.Reader,
 	placementKey types.NamespacedName,
 	updateRun placementv1beta1.UpdateRunObj,
-) (placementv1beta1.PolicySnapshotObj, int, error) {
+) (placementv1beta1.PolicySnapshotObj, string, int, error) {
 	updateRunRef := klog.KObj(updateRun)
 
 	// Get the latest policy snapshot.
-	latestPolicySnapshot, err := controller.LookupLatestPolicySnapshot(ctx, r.Client, placementKey)
+	latestPolicySnapshot, err := controller.LookupLatestPolicySnapshot(ctx, reader, placementKey)
 	if err != nil {
 		klog.ErrorS(err, "Failed to find the latest policy snapshot", "placement", placementKey, "updateRun", updateRunRef)
 		// Missing or duplicate-active snapshots are placement-state invariants the run cannot
@@ -131,9 +141,9 @@ func (r *Reconciler) determinePolicySnapshot(
 		// ErrAPIServerError, or unexpected cache failures promoted to ErrUnexpectedBehavior) is
 		// propagated raw so controller-runtime retries.
 		if errors.Is(err, controller.ErrNoLatestPolicySnapshot) || errors.Is(err, controller.ErrMultipleActivePolicySnapshots) {
-			return nil, -1, fmt.Errorf("%w: %s", errValidationFailed, err.Error())
+			return nil, "", -1, fmt.Errorf("%w: %s", errValidationFailed, err.Error())
 		}
-		return nil, -1, err
+		return nil, "", -1, err
 	}
 
 	policySnapshotRef := klog.KObj(latestPolicySnapshot)
@@ -142,15 +152,10 @@ func (r *Reconciler) determinePolicySnapshot(
 		noIndexErr := controller.NewUnexpectedBehaviorError(fmt.Errorf("policy snapshot `%s/%s` does not have a policy index label", latestPolicySnapshot.GetNamespace(), latestPolicySnapshot.GetName()))
 		klog.ErrorS(noIndexErr, "Failed to get the policy index from the latestPolicySnapshot", "placement", placementKey, "policySnapshot", policySnapshotRef, "updateRun", updateRunRef)
 		// no more retries here.
-		return nil, -1, fmt.Errorf("%w: %s", errValidationFailed, noIndexErr.Error())
+		return nil, "", -1, fmt.Errorf("%w: %s", errValidationFailed, noIndexErr.Error())
 	}
 
-	updateRunStatus := updateRun.GetUpdateRunStatus()
-	updateRunStatus.PolicySnapshotIndexUsed = policyIndex
-
-	// For pickAll policy, the observed cluster count is not included in the policy snapshot.
-	// We set it to -1. It will be validated in the binding stages.
-	// If policy is nil, it's default to pickAll.
+	// PickAll has no requested count, including when policy is nil.
 	clusterCount := -1
 	policySnapshotSpec := latestPolicySnapshot.GetPolicySnapshotSpec()
 	if policySnapshotSpec.Policy != nil {
@@ -160,22 +165,14 @@ func (r *Reconciler) determinePolicySnapshot(
 				annErr := controller.NewUnexpectedBehaviorError(fmt.Errorf("%w: the policy snapshot `%s/%s` doesn't have valid cluster count annotation", err, latestPolicySnapshot.GetNamespace(), latestPolicySnapshot.GetName()))
 				klog.ErrorS(annErr, "Failed to get the cluster count from the latestPolicySnapshot", "placement", placementKey, "policySnapshot", policySnapshotRef, "updateRun", updateRunRef)
 				// no more retries here.
-				return nil, -1, fmt.Errorf("%w, %s", errValidationFailed, annErr.Error())
+				return nil, policyIndex, -1, fmt.Errorf("%w, %s", errValidationFailed, annErr.Error())
 			}
 			clusterCount = count
 		} else if policySnapshotSpec.Policy.PlacementType == placementv1beta1.PickFixedPlacementType {
 			clusterCount = len(policySnapshotSpec.Policy.ClusterNames)
 		}
 	}
-	updateRunStatus.PolicyObservedClusterCount = clusterCount
-	klog.V(2).InfoS("Found the latest policy snapshot", "policySnapshot", policySnapshotRef, "observedClusterCount", updateRunStatus.PolicyObservedClusterCount, "updateRun", updateRunRef)
-
-	if !condition.IsConditionStatusTrue(latestPolicySnapshot.GetCondition(string(placementv1beta1.PolicySnapshotScheduled)), latestPolicySnapshot.GetGeneration()) {
-		scheduleErr := fmt.Errorf("policy snapshot `%s` not fully scheduled yet", latestPolicySnapshot.GetName())
-		klog.ErrorS(scheduleErr, "The policy snapshot is not scheduled successfully", "placement", placementKey, "policySnapshot", policySnapshotRef, "updateRun", updateRunRef)
-		return nil, -1, fmt.Errorf("%w: %s", errValidationFailed, scheduleErr.Error())
-	}
-	return latestPolicySnapshot, clusterCount, nil
+	return latestPolicySnapshot, policyIndex, clusterCount, nil
 }
 
 // collectScheduledClusters enumerates bindings and records or validates the selected cluster count.

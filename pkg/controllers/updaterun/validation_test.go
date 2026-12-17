@@ -32,26 +32,29 @@ import (
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils/condition"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/defaulter"
 )
 
 func TestValidateResume(t *testing.T) {
 	type inputs struct {
-		run       placementv1beta1.UpdateRunObj
-		placement placementv1beta1.PlacementObj
-		policy    placementv1beta1.PolicySnapshotObj
-		binding   placementv1beta1.BindingObj
-		clusters  []*clusterv1beta1.MemberCluster
+		run           placementv1beta1.UpdateRunObj
+		placement     placementv1beta1.PlacementObj
+		policy        placementv1beta1.PolicySnapshotObj
+		binding       placementv1beta1.BindingObj
+		extraBindings []placementv1beta1.BindingObj
+		clusters      []*clusterv1beta1.MemberCluster
 	}
 	tests := []struct {
-		name        string
-		mutate      func(*inputs)
-		wantStage   int
-		wantDeleted bool
-		wantErr     string
-		wantAborted bool
-		wantUserErr bool
+		name           string
+		mutate         func(*inputs)
+		wantStage      int
+		wantDeleted    bool
+		wantNoSelected bool
+		wantErr        string
+		wantAborted    bool
+		wantUserErr    bool
 	}{
 		{name: "start first stage"},
 		{
@@ -118,18 +121,33 @@ func TestValidateResume(t *testing.T) {
 			wantAborted: true,
 		},
 		{
-			name: "policy count differs from selected bindings",
+			name: "requested count unchanged when policy is not fully scheduled",
 			mutate: func(in *inputs) {
-				in.run.GetUpdateRunStatus().PolicyObservedClusterCount = 2
+				status := in.run.GetUpdateRunStatus()
+				status.PolicyObservedClusterCount = 2
+				status.StagesStatus[0].Clusters = append(status.StagesStatus[0].Clusters, placementv1beta1.ClusterUpdatingStatus{ClusterName: "cluster-2"})
 				in.policy.GetAnnotations()[placementv1beta1.NumberOfClustersAnnotation] = "2"
+				in.policy.SetConditions(generateFalseCondition(in.policy, placementv1beta1.PolicySnapshotScheduled))
 			},
-			wantErr:     "the number of selected bindings 1 is not equal to the observed cluster count 2",
-			wantAborted: true,
 		},
 		{
-			name: "PickAll count comes from bindings",
+			name: "stale policy observation retries before dispatch",
+			mutate: func(in *inputs) {
+				in.placement.SetGeneration(2)
+			},
+			wantErr: "observes placement generation 1, want 2",
+		},
+		{
+			name: "PickAll tolerates a late join and preserves captured targets",
 			mutate: func(in *inputs) {
 				in.policy.GetPolicySnapshotSpec().Policy.PlacementType = placementv1beta1.PickAllPlacementType
+				newBinding := in.binding.DeepCopyObject().(placementv1beta1.BindingObj)
+				newBinding.SetName("late-binding")
+				newBinding.GetBindingSpec().TargetCluster = "late-join"
+				in.extraBindings = append(in.extraBindings, newBinding)
+				in.clusters = append(in.clusters, &clusterv1beta1.MemberCluster{
+					ObjectMeta: metav1.ObjectMeta{Name: "late-join", Labels: map[string]string{"region": "test"}},
+				})
 			},
 		},
 		{
@@ -193,39 +211,88 @@ func TestValidateResume(t *testing.T) {
 			wantAborted: true,
 		},
 		{
-			name: "recorded stage cluster count differs",
+			name: "earlier stage progress error precedes later stage identity mismatch",
 			mutate: func(in *inputs) {
-				in.run.GetUpdateRunStatus().StagesStatus[0].Clusters = nil
+				status := in.run.GetUpdateRunStatus()
+				status.StagesStatus[0].Conditions = []metav1.Condition{generateTrueCondition(in.run, placementv1beta1.StageUpdatingConditionSucceeded)}
+				laterStage := status.UpdateStrategySnapshot.Stages[0]
+				laterStage.Name = "later"
+				status.UpdateStrategySnapshot.Stages = append(status.UpdateStrategySnapshot.Stages, laterStage)
+				status.StagesStatus = append(status.StagesStatus, placementv1beta1.StageUpdatingStatus{StageName: "wrong-later-name"})
 			},
-			wantErr:     "the number of clusters in index `0` stage has changed, new: 1, existing: 0",
-			wantAborted: true,
-			wantUserErr: true,
-		},
-		{
-			name: "recorded stage cluster differs",
-			mutate: func(in *inputs) {
-				in.run.GetUpdateRunStatus().StagesStatus[0].Clusters[0].ClusterName = "old-cluster"
-			},
-			wantErr:     "the `0` cluster in the `0` stage has changed, new: cluster-1, existing: old-cluster",
+			wantErr:     "cluster `cluster-1` in the finished stage `stage` has not succeeded",
 			wantAborted: true,
 		},
 		{
-			name: "live labels still determine membership",
+			name: "unexplained new deletion target still aborts",
+			mutate: func(in *inputs) {
+				in.binding.GetBindingSpec().State = placementv1beta1.BindingStateUnscheduled
+			},
+			wantErr:     "the cluster `cluster-1` to be deleted is not in the delete stage",
+			wantAborted: true,
+		},
+		{
+			name: "departure does not expand the captured delete stage",
+			mutate: func(in *inputs) {
+				in.binding.GetBindingSpec().State = placementv1beta1.BindingStateUnscheduled
+				in.clusters = nil
+			},
+			wantNoSelected: true,
+		},
+		{
+			name: "an observed departure still explains an unscheduled binding after a same-name rejoin",
+			mutate: func(in *inputs) {
+				in.binding.GetBindingSpec().State = placementv1beta1.BindingStateUnscheduled
+				in.run.GetUpdateRunStatus().StagesStatus[0].Clusters[0].Conditions = []metav1.Condition{
+					generateTrueConditionWithReason(in.run, placementv1beta1.ClusterUpdatingConditionSkipped, condition.MemberClusterDepartedReason),
+				}
+			},
+			wantNoSelected: true,
+		},
+		{
+			name: "departure of a started target still aborts for an unscheduled binding",
+			mutate: func(in *inputs) {
+				stage := &in.run.GetUpdateRunStatus().StagesStatus[0]
+				stage.Conditions = []metav1.Condition{generateTrueCondition(in.run, placementv1beta1.StageUpdatingConditionProgressing)}
+				stage.Clusters[0].Conditions = []metav1.Condition{generateTrueCondition(in.run, placementv1beta1.ClusterUpdatingConditionStarted)}
+				in.binding.GetBindingSpec().State = placementv1beta1.BindingStateUnscheduled
+				in.clusters = nil
+			},
+			wantErr:     "the cluster `cluster-1` to be deleted is not in the delete stage",
+			wantAborted: true,
+		},
+		{
+			name: "duplicate selected bindings are ambiguous",
+			mutate: func(in *inputs) {
+				duplicate := in.binding.DeepCopyObject().(placementv1beta1.BindingObj)
+				duplicate.SetName("duplicate")
+				in.extraBindings = append(in.extraBindings, duplicate)
+			},
+			wantErr:     `multiple bindings target cluster "cluster-1"`,
+			wantAborted: true,
+		},
+		{
+			name: "live selector changes do not recapture the plan during validation",
 			mutate: func(in *inputs) {
 				in.clusters[0].Labels["region"] = "other"
 			},
-			wantErr:     "some clusters are not placed in any stage",
-			wantAborted: true,
 		},
 		{
-			name: "live sorting labels are still validated",
+			name: "live sorting labels are not reread during validation",
 			mutate: func(in *inputs) {
 				key := "order"
 				in.run.GetUpdateRunStatus().UpdateStrategySnapshot.Stages[0].SortingLabelKey = &key
 				in.clusters[0].Labels[key] = "not-an-integer"
 			},
-			wantErr:     "the sorting label `order:not-an-integer` on cluster `cluster-1` is not valid",
-			wantAborted: true,
+		},
+		{
+			name: "a skipped cluster is terminal in a finished stage",
+			mutate: func(in *inputs) {
+				stage := &in.run.GetUpdateRunStatus().StagesStatus[0]
+				stage.Conditions = []metav1.Condition{generateTrueCondition(in.run, placementv1beta1.StageUpdatingConditionSucceeded)}
+				stage.Clusters[0].Conditions = []metav1.Condition{generateTrueCondition(in.run, placementv1beta1.ClusterUpdatingConditionSkipped)}
+			},
+			wantStage: 1,
 		},
 	}
 
@@ -266,7 +333,10 @@ func TestValidateResume(t *testing.T) {
 					placementv1beta1.IsLatestSnapshotLabel:  "true",
 					placementv1beta1.PolicyIndexLabel:       "1",
 				})
-				in.policy.SetAnnotations(map[string]string{placementv1beta1.NumberOfClustersAnnotation: "1"})
+				in.policy.SetAnnotations(map[string]string{
+					placementv1beta1.NumberOfClustersAnnotation: "1",
+					placementv1beta1.CRPGenerationAnnotation:    "1",
+				})
 				in.policy.GetPolicySnapshotSpec().Policy = &placementv1beta1.PlacementPolicy{PlacementType: placementv1beta1.PickNPlacementType}
 				in.policy.SetConditions(metav1.Condition{
 					Type: string(placementv1beta1.PolicySnapshotScheduled), Status: metav1.ConditionTrue, ObservedGeneration: 1,
@@ -300,10 +370,13 @@ func TestValidateResume(t *testing.T) {
 				}
 				before := in.run.DeepCopyObject()
 				objs := []client.Object{in.placement, in.policy, in.binding}
+				for _, binding := range in.extraBindings {
+					objs = append(objs, binding)
+				}
 				for _, cluster := range in.clusters {
 					objs = append(objs, cluster)
 				}
-				r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()}
+				r := &Reconciler{UncachedReader: fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()}
 				gotStage, gotSelected, gotDeleted, err := r.validate(context.Background(), in.run)
 				if diff := cmp.Diff(before, in.run); diff != "" {
 					t.Fatalf("validate() mutated run (-want +got):\n%s", diff)
@@ -329,6 +402,9 @@ func TestValidateResume(t *testing.T) {
 				wantSelected, wantDeleted := []string{"binding"}, []string(nil)
 				if tt.wantDeleted {
 					wantSelected, wantDeleted = nil, []string{"binding"}
+				}
+				if tt.wantNoSelected {
+					wantSelected = nil
 				}
 				bindingNames := func(bindings []placementv1beta1.BindingObj) []string {
 					var names []string

@@ -209,6 +209,12 @@ const (
 	// ClusterUpdatingSucceededReason is the reason string of condition if the cluster updating succeeded.
 	ClusterUpdatingSucceededReason = "ClusterUpdatingSucceeded"
 
+	// MemberClusterDepartedReason indicates that the captured member cluster is absent or deleting.
+	MemberClusterDepartedReason = "MemberClusterDeparted"
+
+	// StageSelectorMismatchReason indicates that the member cluster no longer matches its captured stage selector.
+	StageSelectorMismatchReason = "StageSelectorMismatch"
+
 	// StageTaskApprovalRequestApprovedReason is the reason string of condition if the approval request for before or after stage task has been approved.
 	StageTaskApprovalRequestApprovedReason = "StageTaskApprovalRequestApproved"
 
