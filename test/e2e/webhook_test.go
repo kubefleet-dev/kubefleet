@@ -25,6 +25,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -883,7 +884,7 @@ var _ = Describe("webhook tests for MC taints", Ordered, func() {
 var _ = Describe("webhook tests for ClusterResourceOverride CREATE operations", func() {
 	croName := fmt.Sprintf(croNameTemplate, GinkgoParallelProcess())
 	selector := placementv1beta1.ResourceSelectorTerm{
-		Group:          "rbac.authorization.k8s.io/v1",
+		Group:          rbacv1.GroupName,
 		Kind:           "ClusterRole",
 		Version:        "v1",
 		Name:           fmt.Sprintf("test-clusterrole-%d", GinkgoParallelProcess()),
@@ -923,7 +924,7 @@ var _ = Describe("webhook tests for ClusterResourceOverride CREATE operations", 
 	It("should deny create CRO with invalid resource selection ", func() {
 		Consistently(func(g Gomega) error {
 			invalidSelector := placementv1beta1.ResourceSelectorTerm{
-				Group:   "rbac.authorization.k8s.io/v1",
+				Group:   rbacv1.GroupName,
 				Kind:    "ClusterRole",
 				Version: "v1",
 				LabelSelector: &metav1.LabelSelector{
@@ -932,7 +933,7 @@ var _ = Describe("webhook tests for ClusterResourceOverride CREATE operations", 
 				SelectionScope: placementv1beta1.NamespaceWithResources,
 			}
 			invalidSelector1 := placementv1beta1.ResourceSelectorTerm{
-				Group:          "rbac.authorization.k8s.io/v1",
+				Group:          rbacv1.GroupName,
 				Kind:           "ClusterRole",
 				Version:        "v1",
 				SelectionScope: placementv1beta1.NamespaceWithResources,
@@ -983,7 +984,7 @@ var _ = Describe("webhook tests for ClusterResourceOverride CREATE operation lim
 				Spec: placementv1beta1.ClusterResourceOverrideSpec{
 					ClusterResourceSelectors: []placementv1beta1.ResourceSelectorTerm{
 						{
-							Group:   "rbac.authorization.k8s.io/v1",
+							Group:   rbacv1.GroupName,
 							Kind:    "ClusterRole",
 							Version: "v1",
 							Name:    "test-cluster-role-101",
@@ -1034,7 +1035,7 @@ var _ = Describe("webhook tests for ClusterResourceOverride CREATE operation lim
 var _ = Describe("webhook tests for ClusterResourceOverride CREATE operations resource selection limitations", Ordered, Serial, func() {
 	croName := fmt.Sprintf(croNameTemplate, GinkgoParallelProcess())
 	selector := placementv1beta1.ResourceSelectorTerm{
-		Group:          "rbac.authorization.k8s.io/v1",
+		Group:          rbacv1.GroupName,
 		Kind:           "ClusterRole",
 		Version:        "v1",
 		Name:           fmt.Sprintf("test-clusterrole-%d", GinkgoParallelProcess()),
@@ -1168,7 +1169,7 @@ var _ = Describe("webhook tests for CRO UPDATE operations", Ordered, func() {
 		Spec: placementv1beta1.ClusterResourceOverrideSpec{
 			ClusterResourceSelectors: []placementv1beta1.ResourceSelectorTerm{
 				{
-					Group:   "rbac.authorization.k8s.io/v1",
+					Group:   rbacv1.GroupName,
 					Kind:    "ClusterRole",
 					Version: "v1",
 					Name:    fmt.Sprintf("test-clusterrole-%d", GinkgoParallelProcess()),
@@ -1208,7 +1209,7 @@ var _ = Describe("webhook tests for CRO UPDATE operations", Ordered, func() {
 			var cro placementv1beta1.ClusterResourceOverride
 			g.Expect(hubClient.Get(ctx, types.NamespacedName{Name: croName}, &cro)).Should(Succeed())
 			invalidSelector := placementv1beta1.ResourceSelectorTerm{
-				Group:   "rbac.authorization.k8s.io/v1",
+				Group:   rbacv1.GroupName,
 				Kind:    "ClusterRole",
 				Version: "v1",
 				LabelSelector: &metav1.LabelSelector{
@@ -1217,7 +1218,7 @@ var _ = Describe("webhook tests for CRO UPDATE operations", Ordered, func() {
 				SelectionScope: placementv1beta1.NamespaceWithResources,
 			}
 			invalidSelector1 := placementv1beta1.ResourceSelectorTerm{
-				Group:          "rbac.authorization.k8s.io/v1",
+				Group:          rbacv1.GroupName,
 				Kind:           "ClusterRole",
 				Version:        "v1",
 				SelectionScope: placementv1beta1.NamespaceWithResources,
@@ -1249,7 +1250,7 @@ var _ = Describe("webhook tests for CRO UPDATE operations", Ordered, func() {
 				Spec: placementv1beta1.ClusterResourceOverrideSpec{
 					ClusterResourceSelectors: []placementv1beta1.ResourceSelectorTerm{
 						{
-							Group:   "rbac.authorization.k8s.io/v1",
+							Group:   rbacv1.GroupName,
 							Kind:    "ClusterRole",
 							Version: "v1",
 							Name:    "test-clusterrole",
@@ -1276,7 +1277,7 @@ var _ = Describe("webhook tests for CRO UPDATE operations", Ordered, func() {
 			var cro placementv1beta1.ClusterResourceOverride
 			g.Expect(hubClient.Get(ctx, types.NamespacedName{Name: croName}, &cro)).Should(Succeed())
 			selector := placementv1beta1.ResourceSelectorTerm{
-				Group:          "rbac.authorization.k8s.io/v1",
+				Group:          rbacv1.GroupName,
 				Kind:           "ClusterRole",
 				Version:        "v1",
 				Name:           "test-clusterrole",

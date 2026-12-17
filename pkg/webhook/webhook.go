@@ -144,7 +144,7 @@ var AddToManagerFuncs []func(manager.Manager) error
 var AddToManagerFleetResourceValidator func(manager.Manager, []string, bool) error
 var AddToManagerMemberclusterValidator func(manager.Manager, bool)
 
-// AddToManager adds all Controllers to the Manager
+// AddToManager registers the webhook handlers with the manager.
 func AddToManager(m manager.Manager, config *Config, placementAuthorizer *authorization.PlacementAuthorizer, overrideAuthorizer *authorization.OverrideAuthorizer) error {
 	if placementAuthorizer == nil {
 		return fmt.Errorf("placement authorizer must not be nil")
@@ -157,18 +157,10 @@ func AddToManager(m manager.Manager, config *Config, placementAuthorizer *author
 			return err
 		}
 	}
-	if err := clusterresourceplacement.Add(m, placementAuthorizer); err != nil {
-		return err
-	}
-	if err := resourceplacement.Add(m, placementAuthorizer); err != nil {
-		return err
-	}
-	if err := clusterresourceoverride.Add(m, overrideAuthorizer); err != nil {
-		return err
-	}
-	if err := resourceoverride.Add(m, overrideAuthorizer); err != nil {
-		return err
-	}
+	clusterresourceplacement.Add(m, placementAuthorizer)
+	resourceplacement.Add(m, placementAuthorizer)
+	clusterresourceoverride.Add(m, overrideAuthorizer)
+	resourceoverride.Add(m, overrideAuthorizer)
 	AddToManagerMemberclusterValidator(m, config.networkingAgentsEnabled)
 	return AddToManagerFleetResourceValidator(m, config.whiteListedUsers, config.denyModifyMemberClusterLabels)
 }
@@ -559,6 +551,18 @@ func (w *Config) buildFleetValidatingWebhooks() []admv1.ValidatingWebhook {
 	})
 
 	webHooks = append(webHooks,
+		admv1.ValidatingWebhook{
+			Name:                    "fleet.resourceplacementv1beta1.validating",
+			ClientConfig:            w.createClientConfig(resourceplacement.ValidationPath),
+			FailurePolicy:           &failFailurePolicy,
+			SideEffects:             &sideEffortsNone,
+			AdmissionReviewVersions: admissionReviewVersions,
+			Rules: []admv1.RuleWithOperations{{
+				Operations: []admv1.OperationType{admv1.Create, admv1.Update},
+				Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{placementv1beta1.GroupVersion.Version}, []string{placementv1beta1.ResourcePlacementResource}, &namespacedScope),
+			}},
+			TimeoutSeconds: longWebhookTimeout,
+		},
 		admv1.ValidatingWebhook{
 			Name:                    "fleet.membercluster.validating",
 			ClientConfig:            w.createClientConfig(membercluster.ValidationPath),

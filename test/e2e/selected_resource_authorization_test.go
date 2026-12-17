@@ -30,10 +30,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
+	"github.com/kubefleet-dev/kubefleet/test/e2e/framework"
 )
 
 var _ = Describe("selected-resource authorization", Label("resourceplacement"), func() {
 	namespace := fmt.Sprintf("selected-resource-auth-%d", GinkgoParallelProcess())
+	// The shared guard rail test user has wildcard permissions.
+	user := namespace + "-writer"
 	configMapName := "selected-resource"
 	resourcePlacementName := "selected-resource-rp"
 	resourceOverrideName := "selected-resource-ro"
@@ -59,19 +62,11 @@ var _ = Describe("selected-resource authorization", Label("resourceplacement"), 
 				Kind:     "Role",
 				Name:     "selected-resource-writer",
 			},
-			Subjects: []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: testUser}},
+			Subjects: []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: user}},
 		})).To(Succeed())
 	})
 
 	AfterEach(func() {
-		cleanupResourceOverride(resourceOverrideName, namespace)
-		resourcePlacement := &placementv1beta1.ResourcePlacement{
-			ObjectMeta: metav1.ObjectMeta{Name: resourcePlacementName, Namespace: namespace},
-		}
-		Expect(client.IgnoreNotFound(hubClient.Delete(ctx, resourcePlacement))).To(Succeed())
-		Eventually(func() bool {
-			return admissionerrors.IsNotFound(hubClient.Get(ctx, types.NamespacedName{Name: resourcePlacementName, Namespace: namespace}, &placementv1beta1.ResourcePlacement{}))
-		}, workloadEventuallyDuration, eventuallyInterval).Should(BeTrue())
 		Expect(client.IgnoreNotFound(hubClient.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}))).To(Succeed())
 		Eventually(func() bool {
 			return admissionerrors.IsNotFound(hubClient.Get(ctx, types.NamespacedName{Name: namespace}, &corev1.Namespace{}))
@@ -79,6 +74,12 @@ var _ = Describe("selected-resource authorization", Label("resourceplacement"), 
 	})
 
 	It("denies requests without selected-resource access and allows them after RBAC is granted", func() {
+		cfg, err := framework.GetImpersonateClientConfig(hubCluster).ClientConfig()
+		Expect(err).NotTo(HaveOccurred())
+		cfg.Impersonate.UserName = user
+		writer, err := client.New(cfg, client.Options{Scheme: scheme})
+		Expect(err).NotTo(HaveOccurred())
+
 		rp := &placementv1beta1.ResourcePlacement{
 			ObjectMeta: metav1.ObjectMeta{Name: resourcePlacementName, Namespace: namespace},
 			Spec: placementv1beta1.PlacementSpec{
@@ -87,10 +88,6 @@ var _ = Describe("selected-resource authorization", Label("resourceplacement"), 
 				}},
 			},
 		}
-		err := impersonateHubClient.Create(ctx, rp)
-		Expect(admissionerrors.IsForbidden(err)).To(BeTrue(), "expected RP create to be denied, got %v", err)
-		Expect(err.Error()).To(ContainSubstring("get configmaps"))
-
 		ro := &placementv1beta1.ResourceOverride{
 			ObjectMeta: metav1.ObjectMeta{Name: resourceOverrideName, Namespace: namespace},
 			Spec: placementv1beta1.ResourceOverrideSpec{
@@ -99,7 +96,7 @@ var _ = Describe("selected-resource authorization", Label("resourceplacement"), 
 				}},
 				Policy: &placementv1beta1.OverridePolicy{
 					OverrideRules: []placementv1beta1.OverrideRule{{
-						ClusterSelector: &placementv1beta1.ClusterSelector{},
+						ClusterSelector: &placementv1beta1.ClusterSelector{ClusterSelectorTerms: []placementv1beta1.ClusterSelectorTerm{}},
 						JSONPatchOverrides: []placementv1beta1.JSONPatchOverride{{
 							Operator: placementv1beta1.JSONPatchOverrideOpAdd,
 							Path:     "/metadata/annotations",
@@ -109,9 +106,11 @@ var _ = Describe("selected-resource authorization", Label("resourceplacement"), 
 				},
 			},
 		}
-		err = impersonateHubClient.Create(ctx, ro)
-		Expect(admissionerrors.IsForbidden(err)).To(BeTrue(), "expected RO create to be denied, got %v", err)
-		Expect(err.Error()).To(ContainSubstring("patch configmaps"))
+		// Retry dry runs while the API server observes the RBAC changes.
+		createRP := func() error { return writer.Create(ctx, rp.DeepCopy(), client.DryRunAll) }
+		createRO := func() error { return writer.Create(ctx, ro.DeepCopy(), client.DryRunAll) }
+		Eventually(createRP, eventuallyDuration, eventuallyInterval).Should(MatchError(ContainSubstring("access to get configmaps")))
+		Eventually(createRO, eventuallyDuration, eventuallyInterval).Should(MatchError(ContainSubstring("access to patch configmaps")))
 
 		role := &rbacv1.Role{}
 		Expect(hubClient.Get(ctx, types.NamespacedName{Name: "selected-resource-writer", Namespace: namespace}, role)).To(Succeed())
@@ -122,7 +121,7 @@ var _ = Describe("selected-resource authorization", Label("resourceplacement"), 
 		})
 		Expect(hubClient.Update(ctx, role)).To(Succeed())
 
-		Expect(impersonateHubClient.Create(ctx, rp)).To(Succeed())
-		Expect(impersonateHubClient.Create(ctx, ro)).To(Succeed())
+		Eventually(createRP, eventuallyDuration, eventuallyInterval).Should(Succeed())
+		Eventually(createRO, eventuallyDuration, eventuallyInterval).Should(Succeed())
 	})
 })
