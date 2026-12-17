@@ -272,6 +272,15 @@ func (r *Reconciler) ensureFinalizer(ctx context.Context, updateRun placementv1b
 	return r.Update(ctx, updateRun, client.FieldOwner(utils.UpdateRunControllerFieldManagerName))
 }
 
+// updateRunSucceededMessage returns the message of the succeeded condition; it calls out the clusters that were left
+// out of the update run, if any, as a succeeded update run has not updated the resources on them.
+func updateRunSucceededMessage(updateRunStatus *placementv1beta1.UpdateRunStatus) string {
+	if len(updateRunStatus.UnmatchedClusters) == 0 {
+		return "All stages are completed successfully"
+	}
+	return fmt.Sprintf("All stages are completed successfully; %d cluster(s) that match no stage were skipped and not updated (see the unmatchedClusters field in the status)", len(updateRunStatus.UnmatchedClusters))
+}
+
 // recordUpdateRunSucceeded records the succeeded condition in the updateRun status.
 func (r *Reconciler) recordUpdateRunSucceeded(ctx context.Context, updateRun placementv1beta1.UpdateRunObj) error {
 	updateRunStatus := updateRun.GetUpdateRunStatus()
@@ -287,7 +296,7 @@ func (r *Reconciler) recordUpdateRunSucceeded(ctx context.Context, updateRun pla
 		Status:             metav1.ConditionTrue,
 		ObservedGeneration: updateRun.GetGeneration(),
 		Reason:             condition.UpdateRunSucceededReason,
-		Message:            "All stages are completed successfully",
+		Message:            updateRunSucceededMessage(updateRunStatus),
 	})
 	if updateErr := r.Client.Status().Update(ctx, updateRun); updateErr != nil {
 		klog.ErrorS(updateErr, "Failed to update the updateRun status as succeeded", "updateRun", klog.KObj(updateRun))

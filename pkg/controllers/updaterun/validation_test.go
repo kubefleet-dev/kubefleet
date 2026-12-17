@@ -17,10 +17,18 @@ limitations under the License.
 package updaterun
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller"
@@ -513,4 +521,161 @@ func wrapErr(unexpected bool, err error) error {
 		err = controller.NewUnexpectedBehaviorError(err)
 	}
 	return fmt.Errorf("%w: %s", errStagedUpdatedAborted, err.Error())
+}
+
+func TestValidateUnmatchedClusters(t *testing.T) {
+	const member1, member2, member3 = "member-1", "member-2", "member-3"
+	tests := []struct {
+		name     string
+		existing []string
+		latest   []string
+		wantErr  bool
+	}{
+		{
+			name: "no unmatched clusters before and now",
+		},
+		{
+			name:     "the unmatched clusters are the same",
+			existing: []string{member1, member2},
+			latest:   []string{member1, member2},
+		},
+		{
+			name:    "a cluster no longer matches any stage",
+			latest:  []string{member1},
+			wantErr: true,
+		},
+		{
+			name:     "an unmatched cluster now matches a stage or is no longer selected",
+			existing: []string{member1, member2},
+			latest:   []string{member1},
+			wantErr:  true,
+		},
+		{
+			name:     "the unmatched clusters are different with the same count",
+			existing: []string{member1, member2},
+			latest:   []string{member1, member3},
+			wantErr:  true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			updateRun := &placementv1beta1.ClusterStagedUpdateRun{
+				ObjectMeta: metav1.ObjectMeta{Name: "unmatched-clusters-run"},
+				Status:     placementv1beta1.UpdateRunStatus{UnmatchedClusters: tt.latest},
+			}
+			err := validateUnmatchedClusters(tt.existing, updateRun)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validateUnmatchedClusters() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil {
+				return
+			}
+			if !errors.Is(err, errStagedUpdatedAborted) {
+				t.Errorf("validateUnmatchedClusters() error = %v, want an error that wraps %v", err, errStagedUpdatedAborted)
+			}
+			if !errors.Is(err, controller.ErrUserError) {
+				t.Errorf("validateUnmatchedClusters() error = %v, want an error that wraps %v", err, controller.ErrUserError)
+			}
+		})
+	}
+}
+
+// TestValidateStagesStatus_UnmatchedClusters makes sure that validateStagesStatus compares the clusters that match no
+// stage, recorded at the initialization, with the latest ones.
+func TestValidateStagesStatus_UnmatchedClusters(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := clusterv1beta1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add the cluster v1beta1 API to the scheme: %v", err)
+	}
+	if err := placementv1beta1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add the placement v1beta1 API to the scheme: %v", err)
+	}
+	const (
+		stageName = "stage-a"
+		labelKey  = "ring"
+		matched   = "member-matched"
+		skipped   = "member-skipped"
+		newcomer  = "member-newcomer"
+	)
+	stageLabels := map[string]string{labelKey: stageName}
+	// The matched cluster is the only one that carries the stage labels.
+	r := &Reconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		&clusterv1beta1.MemberCluster{ObjectMeta: metav1.ObjectMeta{Name: matched, Labels: stageLabels}},
+		&clusterv1beta1.MemberCluster{ObjectMeta: metav1.ObjectMeta{Name: skipped}},
+		&clusterv1beta1.MemberCluster{ObjectMeta: metav1.ObjectMeta{Name: newcomer}},
+	).Build()}
+
+	tests := []struct {
+		name             string
+		selectedClusters []string
+		wantErr          bool
+		wantErrMsg       string
+	}{
+		{
+			name:             "the unmatched clusters are the same as the ones recorded",
+			selectedClusters: []string{matched, skipped},
+		},
+		{
+			name:             "a newly selected cluster matches no stage",
+			selectedClusters: []string{matched, skipped, newcomer},
+			wantErr:          true,
+			wantErrMsg:       "new: total 2, showing up to 10: [member-newcomer, member-skipped], existing: total 1, showing up to 10: [member-skipped]",
+		},
+		{
+			name:             "the unmatched cluster is no longer selected",
+			selectedClusters: []string{matched},
+			wantErr:          true,
+			wantErrMsg:       "new: total 0, showing up to 10: [], existing: total 1, showing up to 10: [member-skipped]",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// The updateRun as it was initialized: one stage with the matched cluster, one skipped cluster.
+			updateRun := &placementv1beta1.ClusterStagedUpdateRun{
+				ObjectMeta: metav1.ObjectMeta{Name: "unmatched-clusters-run", Generation: 1},
+				Spec: placementv1beta1.UpdateRunSpec{
+					StagedUpdateStrategyName: "unmatched-clusters-strategy",
+					UnmatchedClusterPolicy:   placementv1beta1.UnmatchedClusterPolicySkip,
+				},
+				Status: placementv1beta1.UpdateRunStatus{
+					UpdateStrategySnapshot: &placementv1beta1.UpdateStrategySpec{
+						Stages: []placementv1beta1.StageConfig{{
+							Name:           stageName,
+							LabelSelector:  &metav1.LabelSelector{MatchLabels: stageLabels},
+							MaxConcurrency: &intstr.IntOrString{Type: intstr.Int, IntVal: 1},
+						}},
+					},
+					StagesStatus: []placementv1beta1.StageUpdatingStatus{
+						{StageName: stageName, Clusters: []placementv1beta1.ClusterUpdatingStatus{{ClusterName: matched}}},
+					},
+					DeletionStageStatus: &placementv1beta1.StageUpdatingStatus{StageName: placementv1beta1.UpdateRunDeleteStageName},
+					UnmatchedClusters:   []string{skipped},
+				},
+			}
+			scheduledBindings := make([]placementv1beta1.BindingObj, 0, len(tt.selectedClusters))
+			for _, cluster := range tt.selectedClusters {
+				scheduledBindings = append(scheduledBindings, &placementv1beta1.ClusterResourceBinding{
+					ObjectMeta: metav1.ObjectMeta{Name: "binding-" + cluster},
+					Spec:       placementv1beta1.ResourceBindingSpec{TargetCluster: cluster},
+				})
+			}
+
+			gotIndex, err := r.validateStagesStatus(context.Background(), scheduledBindings, nil, updateRun, updateRun.DeepCopy())
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validateStagesStatus() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr {
+				if gotIndex != 0 {
+					t.Errorf("validateStagesStatus() = %d, want 0", gotIndex)
+				}
+				return
+			}
+			if !errors.Is(err, errStagedUpdatedAborted) {
+				t.Errorf("validateStagesStatus() error = %v, want an error that wraps %v", err, errStagedUpdatedAborted)
+			}
+			if !strings.Contains(err.Error(), tt.wantErrMsg) {
+				t.Errorf("validateStagesStatus() error = %v, want an error that contains %q", err, tt.wantErrMsg)
+			}
+		})
+	}
 }

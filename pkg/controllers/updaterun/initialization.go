@@ -296,6 +296,15 @@ func (r *Reconciler) generateStagesByStrategy(
 		return fmt.Errorf("%w: %s", errValidationFailed, invalidBeforeStageErr.Error())
 	}
 
+	// An update strategy without any stage cannot update any cluster. Reject it here; otherwise the updateRun would
+	// record an empty list of stages, which is dropped from the status, and would be aborted on the next reconciliation.
+	if len(updateStrategySpec.Stages) == 0 {
+		noStageErr := controller.NewUserError(fmt.Errorf("the updateStrategy `%s` has no stages", strategyKey))
+		klog.ErrorS(noStageErr, "Failed to compute the stages", "updateStrategy", strategyKey, "updateRun", updateRunRef)
+		// no more retries here.
+		return fmt.Errorf("%w: %s", errValidationFailed, noStageErr.Error())
+	}
+
 	// Compute the update stages.
 	if err := r.computeRunStageStatus(ctx, scheduledBindings, updateRun); err != nil {
 		return err
@@ -439,18 +448,28 @@ func (r *Reconciler) computeRunStageStatus(
 	updateRunStatus.StagesStatus = stagesStatus
 
 	// Check if the clusters are all placed.
+	// The clusters that match no stage are always recorded, so that the complete list is available
+	// to the user regardless of the unmatched cluster policy.
+	updateRunStatus.UnmatchedClusters = nil
 	if len(allPlacedClusters) != len(allSelectedClusters) {
-		missingErr := controller.NewUserError(fmt.Errorf("some clusters are not placed in any stage"))
 		missingClusters := make([]string, 0, len(allSelectedClusters)-len(allPlacedClusters))
 		for cluster := range allSelectedClusters {
 			if _, ok := allPlacedClusters[cluster]; !ok {
 				missingClusters = append(missingClusters, cluster)
 			}
 		}
-		// Sort the missing clusters by their names to generate a stable error message.
+		// Sort the missing clusters by their names to generate a stable status and error message.
 		sort.Strings(missingClusters)
+		updateRunStatus.UnmatchedClusters = missingClusters
+		if updateRunSpec.UnmatchedClusterPolicy == placementv1beta1.UnmatchedClusterPolicySkip {
+			// The user has chosen to leave those clusters out of the update run.
+			klog.V(2).InfoS("Skipping the clusters that are not placed in any stage", "clusters", strings.Join(missingClusters, ", "), "updateStrategy", strategyKey, "updateRun", updateRunRef)
+			return nil
+		}
+		// Any other value is treated as the default policy, Fail.
+		missingErr := controller.NewUserError(fmt.Errorf("some clusters are not placed in any stage"))
 		klog.ErrorS(missingErr, "Clusters are missing in any stage", "clusters", strings.Join(missingClusters, ", "), "updateStrategy", strategyKey, "updateRun", updateRunRef)
-		// no more retries here, only show the first 10 missing clusters in the placement status.
+		// no more retries here, only show the first 10 missing clusters in the error message; the full list is in the status.
 		return fmt.Errorf("%w: %s, total %d, showing up to 10: %s", errValidationFailed, missingErr.Error(), len(missingClusters), strings.Join(missingClusters[:min(10, len(missingClusters))], ", "))
 	}
 	return nil
@@ -649,7 +668,7 @@ func (r *Reconciler) recordInitializationSucceeded(ctx context.Context, updateRu
 		Status:             metav1.ConditionTrue,
 		ObservedGeneration: updateRun.GetGeneration(),
 		Reason:             condition.UpdateRunInitializeSucceededReason,
-		Message:            "The UpdateRun initialized successfully",
+		Message:            initializationSucceededMessage(updateRunStatus),
 	})
 	if updateErr := r.Client.Status().Update(ctx, updateRun); updateErr != nil {
 		klog.ErrorS(updateErr, "Failed to update the UpdateRun status as initialized", "updateRun", klog.KObj(updateRun))
@@ -657,6 +676,15 @@ func (r *Reconciler) recordInitializationSucceeded(ctx context.Context, updateRu
 		return controller.NewUpdateIgnoreConflictError(updateErr)
 	}
 	return nil
+}
+
+// initializationSucceededMessage returns the message of the initialized condition; it calls out the clusters
+// that are left out of the update run, if any, as the update run does not update the resources on them.
+func initializationSucceededMessage(updateRunStatus *placementv1beta1.UpdateRunStatus) string {
+	if len(updateRunStatus.UnmatchedClusters) == 0 {
+		return "The UpdateRun initialized successfully"
+	}
+	return fmt.Sprintf("The UpdateRun initialized successfully; skipped %d cluster(s) that match no stage (see the unmatchedClusters field in the status)", len(updateRunStatus.UnmatchedClusters))
 }
 
 // recordInitializationFailed records the failed initialization condition in the updateRun status.
