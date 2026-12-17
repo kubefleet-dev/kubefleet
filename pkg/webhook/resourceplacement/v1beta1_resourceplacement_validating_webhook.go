@@ -40,14 +40,13 @@ type resourcePlacementValidator struct {
 	authorizer validator.PlacementAuthorizer
 }
 
-// Add registers the webhook for K8s built-in object types.
-func Add(mgr manager.Manager, authorizer validator.PlacementAuthorizer) error {
+// Add registers the validating webhook with the supplied authorizer.
+func Add(mgr manager.Manager, authorizer validator.PlacementAuthorizer) {
 	hookServer := mgr.GetWebhookServer()
 	hookServer.Register(ValidationPath, &webhook.Admission{Handler: &resourcePlacementValidator{
 		decoder:    admission.NewDecoder(mgr.GetScheme()),
 		authorizer: authorizer,
 	}})
-	return nil
 }
 
 // Handle resourcePlacementValidator handles create, update RP requests.
