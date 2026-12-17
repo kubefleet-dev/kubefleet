@@ -34,6 +34,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	fleetv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
@@ -84,11 +85,23 @@ func TestReconcileReservedNamespace(t *testing.T) {
 				binding.DeletionTimestamp = &now
 				binding.Finalizers = []string{fleetv1beta1.WorkFinalizer}
 			}
-			c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(binding).WithObjects(binding, work).Build()
+			statusUpdates := 0
+			c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(binding).WithObjects(binding, work).
+				WithInterceptorFuncs(interceptor.Funcs{
+					SubResourceUpdate: func(ctx context.Context, c client.Client, name string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+						statusUpdates++
+						return c.SubResource(name).Update(ctx, obj, opts...)
+					},
+				}).Build()
 			r := &Reconciler{Client: c}
 			key := client.ObjectKeyFromObject(binding)
-			if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key}); err != nil {
-				t.Fatalf("Reconcile(%v) error = %v, want nil", key, err)
+			for range 2 {
+				if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key}); err != nil {
+					t.Fatalf("Reconcile(%v) error = %v, want nil", key, err)
+				}
+			}
+			if statusUpdates != 1 {
+				t.Errorf("Status updates after two reconciles = %d, want 1", statusUpdates)
 			}
 			if err := c.Get(ctx, key, binding); err != nil {
 				t.Fatal(err)
