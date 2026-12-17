@@ -87,6 +87,12 @@ _See [parameters](#parameters) below._
 
 _See [helm install](https://helm.sh/docs/helm/helm_install/) for command documentation._
 
+The hub agent reconciles each member's Role to allow only Work operations in the Fleet placement API
+group. Review any additional Roles or RoleBindings managed outside the hub agent separately.
+The ResourcePlacement pipeline does not process placements or bindings in Fleet- or Kubernetes-reserved
+namespaces. The upgrade does not remove Work objects previously generated from those bindings or clear their
+cleanup finalizers; administrators must verify and clean up any such objects separately.
+
 ## Parameters
 
 | Parameter | Description | Default |

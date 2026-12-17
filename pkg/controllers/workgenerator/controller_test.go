@@ -34,6 +34,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	fleetv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
@@ -49,6 +50,65 @@ var statusCmpOptions = []cmp.Option{
 		// we're within the margin (1s) if x + margin >= y
 		return !t1.Time.Add(1 * time.Second).Before(t2.Time)
 	}),
+}
+
+func TestReconcileReservedNamespace(t *testing.T) {
+	for _, tc := range []struct {
+		namespace string
+		deleting  bool
+	}{
+		{namespace: "fleet-member-test"},
+		{namespace: "kube-system", deleting: true},
+	} {
+		t.Run(tc.namespace, func(t *testing.T) {
+			ctx := context.Background()
+			scheme := runtime.NewScheme()
+			if err := fleetv1beta1.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
+			binding := &fleetv1beta1.ResourceBinding{
+				ObjectMeta: metav1.ObjectMeta{Name: "binding", Namespace: tc.namespace, Generation: 1},
+				Spec:       fleetv1beta1.ResourceBindingSpec{TargetCluster: "member", State: fleetv1beta1.BindingStateBound},
+			}
+			work := &fleetv1beta1.Work{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "existing", Namespace: "fleet-member-member",
+					Labels: map[string]string{
+						fleetv1beta1.ParentNamespaceLabel: tc.namespace,
+						fleetv1beta1.ParentBindingLabel:   binding.Name,
+					},
+				},
+			}
+			if tc.deleting {
+				now := metav1.Now()
+				binding.DeletionTimestamp = &now
+				binding.Finalizers = []string{fleetv1beta1.WorkFinalizer}
+			}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(binding).WithObjects(binding, work).Build()
+			r := &Reconciler{Client: c}
+			key := client.ObjectKeyFromObject(binding)
+			if _, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key}); err != nil {
+				t.Fatalf("Reconcile(%v) error = %v, want nil", key, err)
+			}
+			if err := c.Get(ctx, key, binding); err != nil {
+				t.Fatal(err)
+			}
+			want := &metav1.Condition{
+				Type: string(fleetv1beta1.ResourceBindingWorkSynchronized), Status: metav1.ConditionFalse,
+				Reason: "ReservedNamespace", ObservedGeneration: 1,
+			}
+			if diff := cmp.Diff(want, binding.GetCondition(want.Type), cmpopts.IgnoreFields(metav1.Condition{}, "LastTransitionTime", "Message")); diff != "" {
+				t.Errorf("Binding condition mismatch (-want +got):\n%s", diff)
+			}
+			var works fleetv1beta1.WorkList
+			if err := c.List(ctx, &works); err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff([]fleetv1beta1.Work{*work}, works.Items); diff != "" {
+				t.Errorf("Work objects changed (-want +got):\n%s", diff)
+			}
+		})
+	}
 }
 
 func TestGetWorkNamePrefixFromSnapshotName(t *testing.T) {
