@@ -30,13 +30,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	hubmetrics "github.com/kubefleet-dev/kubefleet/pkg/metrics/hub"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/condition"
-	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller"
 )
 
 var _ = Describe("UpdateRun validation tests", func() {
@@ -354,19 +354,19 @@ var _ = Describe("UpdateRun validation tests", func() {
 				wantStatus.UpdateStrategySnapshot.Stages[0].Name = "stage3"
 				validateClusterStagedUpdateRunStatus(ctx, updateRun, wantStatus, "index `0` stage name in the updateRun has changed")
 			})
+		})
 
-			It("Should fail to validate if the number of clusters has changed in a stage", func() {
-				By("Changing 1st cluster's so that it's selected by the 1st stage")
+		Context("Captured stage membership", func() {
+			It("Should keep the captured stages if a member matches a different stage", func() {
+				By("Changing the first cluster's labels so that it matches another stage")
 				targetClusters[0].Labels["region"] = regionEastus
 				Expect(k8sClient.Update(ctx, targetClusters[0])).Should(Succeed())
 
-				By("Validating the validation failed")
-				failureType = hubmetrics.UpdateRunFailureTypeUserError
-				wantStatus = generateFailedValidationStatus(updateRun, wantStatus)
-				validateClusterStagedUpdateRunStatusWithUserError(ctx, updateRun, wantStatus, "the number of clusters in index `0` stage has changed")
+				validateClusterStagedUpdateRunStatusConsistently(ctx, updateRun, wantStatus, "")
+				validateUpdateRunMetricsEmitted(generateWaitingMetric(placementv1beta1.StateRun, updateRun))
 			})
 
-			It("Should fail to validate if the cluster name has changed in a stage", func() {
+			It("Should keep the captured order when sorting labels change", func() {
 				By("Changing the sorting key value to reorder the clusters")
 				// Swap the index of cluster 1 and 3.
 				targetClusters[1].Labels["index"], targetClusters[3].Labels["index"] =
@@ -374,9 +374,74 @@ var _ = Describe("UpdateRun validation tests", func() {
 				Expect(k8sClient.Update(ctx, targetClusters[1])).Should(Succeed())
 				Expect(k8sClient.Update(ctx, targetClusters[3])).Should(Succeed())
 
-				By("Validating the validation failed")
-				wantStatus = generateFailedValidationStatus(updateRun, wantStatus)
-				validateClusterStagedUpdateRunStatus(ctx, updateRun, wantStatus, "the `3` cluster in the `0` stage has changed")
+				validateClusterStagedUpdateRunStatusConsistently(ctx, updateRun, wantStatus, "")
+				validateUpdateRunMetricsEmitted(generateWaitingMetric(placementv1beta1.StateRun, updateRun))
+			})
+		})
+
+		Context("Fixed membership at dispatch", func() {
+			It("skips departed and relabeled clusters without taking ownership of a new unscheduled binding", func() {
+				firstStage := wantStatus.StagesStatus[0]
+				wantReasons := make(map[string]string, len(firstStage.Clusters))
+				departed := firstStage.Clusters[0].ClusterName
+				for _, planned := range firstStage.Clusters {
+					for _, member := range targetClusters {
+						if member.Name != planned.ClusterName {
+							continue
+						}
+						if member.Name == departed {
+							Expect(k8sClient.Delete(ctx, member)).To(Succeed())
+							wantReasons[member.Name] = condition.MemberClusterDepartedReason
+						} else {
+							member.Labels["region"] = "not-a-stage"
+							Expect(k8sClient.Update(ctx, member)).To(Succeed())
+							wantReasons[member.Name] = condition.StageSelectorMismatchReason
+						}
+					}
+				}
+				var newlyUnscheduled *placementv1beta1.ClusterResourceBinding
+				for _, binding := range resourceBindings {
+					if binding.Spec.TargetCluster == departed {
+						binding.Spec.State = placementv1beta1.BindingStateUnscheduled
+						Expect(k8sClient.Update(ctx, binding)).To(Succeed())
+						newlyUnscheduled = binding
+						break
+					}
+				}
+				Expect(newlyUnscheduled).NotTo(BeNil())
+
+				approveClusterApprovalRequest(ctx, firstStage.BeforeStageTaskStatus[0].ApprovalRequestName)
+				Eventually(func(g Gomega) {
+					g.Expect(k8sClient.Get(ctx, updateRunNamespacedName, updateRun)).To(Succeed())
+					stage := updateRun.Status.StagesStatus[0]
+					var gotTargets []string
+					for _, cluster := range stage.Clusters {
+						gotTargets = append(gotTargets, cluster.ClusterName)
+						skipped := meta.FindStatusCondition(cluster.Conditions, string(placementv1beta1.ClusterUpdatingConditionSkipped))
+						g.Expect(condition.IsConditionStatusTrue(skipped, updateRun.Generation)).To(BeTrue())
+						g.Expect(skipped.Reason).To(Equal(wantReasons[cluster.ClusterName]))
+						g.Expect(meta.FindStatusCondition(cluster.Conditions, string(placementv1beta1.ClusterUpdatingConditionSucceeded))).To(BeNil())
+					}
+					var wantTargets []string
+					for _, cluster := range firstStage.Clusters {
+						wantTargets = append(wantTargets, cluster.ClusterName)
+					}
+					g.Expect(gotTargets).To(Equal(wantTargets))
+					g.Expect(updateRun.Status.DeletionStageStatus).To(Equal(wantStatus.DeletionStageStatus))
+				}, timeout, interval).Should(Succeed())
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(newlyUnscheduled), newlyUnscheduled)).To(Succeed())
+				Expect(newlyUnscheduled.DeletionTimestamp).To(BeNil())
+
+				afterApprovalName := firstStage.AfterStageTaskStatus[1].ApprovalRequestName
+				Eventually(func() error {
+					return k8sClient.Get(ctx, client.ObjectKey{Name: afterApprovalName}, &placementv1beta1.ClusterApprovalRequest{})
+				}, timeout, interval).Should(Succeed(), "an all-skipped stage still needs after-stage approval")
+				approveClusterApprovalRequest(ctx, afterApprovalName)
+				Eventually(func(g Gomega) {
+					g.Expect(k8sClient.Get(ctx, updateRunNamespacedName, updateRun)).To(Succeed())
+					stage := updateRun.Status.StagesStatus[0]
+					g.Expect(condition.IsConditionStatusTrue(meta.FindStatusCondition(stage.Conditions, string(placementv1beta1.StageUpdatingConditionSucceeded)), updateRun.Generation)).To(BeTrue())
+				}, timeout, interval).Should(Succeed())
 			})
 		})
 	})
@@ -551,18 +616,6 @@ func validateClusterStagedUpdateRunStatus(
 		}
 		return nil
 	}, timeout, interval).Should(Succeed(), "failed to validate the clusterStagedUpdateRun status")
-}
-
-func validateClusterStagedUpdateRunStatusWithUserError(
-	ctx context.Context,
-	updateRun *placementv1beta1.ClusterStagedUpdateRun,
-	want *placementv1beta1.UpdateRunStatus,
-	message string,
-) {
-	validateClusterStagedUpdateRunStatus(ctx, updateRun, want, message)
-	succeedCond := meta.FindStatusCondition(updateRun.Status.Conditions, string(placementv1beta1.StagedUpdateRunConditionSucceeded))
-	Expect(succeedCond).NotTo(BeNil())
-	Expect(succeedCond.Message).To(ContainSubstring(controller.ErrUserError.Error()))
 }
 
 func validateClusterStagedUpdateRunStatusConsistently(

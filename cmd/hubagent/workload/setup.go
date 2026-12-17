@@ -470,6 +470,7 @@ func SetupControllers(ctx context.Context, wg *sync.WaitGroup, mgr ctrl.Manager,
 			klog.Info("Setting up clusterStagedUpdateRun controller")
 			if err = (&updaterun.Reconciler{
 				Client:                   mgr.GetClient(),
+				UncachedReader:           mgr.GetAPIReader(),
 				InformerManager:          dynamicInformerManager,
 				ResourceSelectorResolver: resourceSelectorResolver,
 				ResourceSnapshotResolver: resourceSnapshotResolver,
@@ -489,6 +490,7 @@ func SetupControllers(ctx context.Context, wg *sync.WaitGroup, mgr ctrl.Manager,
 				klog.Info("Setting up stagedUpdateRun controller")
 				if err = (&updaterun.Reconciler{
 					Client:                   mgr.GetClient(),
+					UncachedReader:           mgr.GetAPIReader(),
 					InformerManager:          dynamicInformerManager,
 					ResourceSelectorResolver: resourceSelectorResolver,
 					ResourceSnapshotResolver: resourceSnapshotResolver,

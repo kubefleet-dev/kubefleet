@@ -66,6 +66,37 @@ var _ = Describe("test CRP rollout with staged update run", func() {
 	crpName := fmt.Sprintf(crpNameTemplate, GinkgoParallelProcess())
 	strategyName := fmt.Sprintf(clusterStagedUpdateRunStrategyNameTemplate, GinkgoParallelProcess())
 
+	Context("Fixed membership for cluster-scoped staged updates", Label("fixed-update-run-membership"), Serial, func() {
+		It("keeps the captured targets and gates after a departure and a late join", func() {
+			rejoinLateMember := leaveMemberForUpdateRun(allMemberClusters[2])
+			createWorkResources()
+			crp := &placementv1beta1.ClusterResourcePlacement{
+				ObjectMeta: metav1.ObjectMeta{Name: crpName, Finalizers: []string{customDeletionBlockerFinalizer}},
+				Spec: placementv1beta1.PlacementSpec{
+					ResourceSelectors: workResourceSelector(),
+					Strategy:          placementv1beta1.RolloutStrategy{Type: placementv1beta1.ExternalRolloutStrategyType},
+				},
+			}
+			Expect(hubClient.Create(ctx, crp)).To(Succeed())
+			DeferCleanup(ensureCRPAndRelatedResourcesDeleted, crpName, allMemberClusters)
+			strategy := &placementv1beta1.ClusterStagedUpdateStrategy{
+				ObjectMeta: metav1.ObjectMeta{Name: strategyName},
+				Spec:       fixedMembershipStrategySpec(),
+			}
+			Expect(hubClient.Create(ctx, strategy)).To(Succeed())
+			DeferCleanup(ensureClusterUpdateRunStrategyDeletion, strategyName)
+			validateSelected := func(count int) { validateLatestClusterSchedulingPolicySnapshot(crpName, policySnapshotIndex1st, count) }
+			validateSelected(2)
+			runName := fmt.Sprintf(clusterStagedUpdateRunNameWithSubIndexTemplate, GinkgoParallelProcess(), 0)
+			createClusterStagedUpdateRunWithAutoCreatedSnapshot(runName, crpName, strategyName, placementv1beta1.StateInitialize)
+			DeferCleanup(ensureClusterStagedUpdateRunDeletion, runName)
+
+			verifyFixedUpdateRunMembership(&placementv1beta1.ClusterStagedUpdateRun{ObjectMeta: metav1.ObjectMeta{Name: runName}}, validateSelected, rejoinLateMember)
+			checkIfPlacedWorkResourcesOnMemberClustersInUpdateRun(allMemberClusters[:1])
+			checkIfRemovedWorkResourcesFromMemberClustersConsistently(allMemberClusters[1:])
+		})
+	})
+
 	Context("Test resource rollout with staged update run with auto-created resource snapshot when not specified", Ordered, func() {
 		updateRunNames := []string{}
 		var strategy *placementv1beta1.ClusterStagedUpdateStrategy
@@ -2131,6 +2162,114 @@ func updateStrategySpecWithDeleteStageTasks() placementv1beta1.UpdateStrategySpe
 			},
 		},
 	}
+}
+
+func fixedMembershipStrategySpec() placementv1beta1.UpdateStrategySpec {
+	approval := []placementv1beta1.StageTask{{Type: placementv1beta1.StageTaskTypeApproval}}
+	return placementv1beta1.UpdateStrategySpec{
+		Stages: []placementv1beta1.StageConfig{
+			{
+				Name:             envCanary,
+				LabelSelector:    &metav1.LabelSelector{MatchLabels: map[string]string{envLabelName: envCanary}},
+				BeforeStageTasks: approval,
+				AfterStageTasks:  approval,
+			},
+			{
+				Name:          envProd,
+				LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{envLabelName: envProd}},
+			},
+		},
+	}
+}
+
+func leaveMemberForUpdateRun(member *framework.Cluster) func() {
+	GinkgoHelper()
+	rejoined := false
+	rejoin := func() {
+		if !rejoined {
+			checkIfMemberClusterHasLeft(member)
+			setMemberClusterToJoin(member)
+			rejoined = true
+		}
+		checkIfMemberClusterHasJoined(member)
+	}
+	setMemberClusterToLeave(member)
+	DeferCleanup(rejoin)
+	checkIfMemberClusterHasLeft(member)
+	return rejoin
+}
+
+func verifyFixedUpdateRunMembership(run placementv1beta1.UpdateRunObj, validateSelected func(int), rejoinLateMember func()) {
+	GinkgoHelper()
+	runKey := client.ObjectKeyFromObject(run)
+	wantTargets := [][]string{{allMemberClusterNames[1]}, {allMemberClusterNames[0]}}
+	checkTargets := func(g Gomega) {
+		g.Expect(hubClient.Get(ctx, runKey, run)).To(Succeed())
+		status := run.GetUpdateRunStatus()
+		g.Expect(condition.IsConditionStatusTrue(meta.FindStatusCondition(status.Conditions, string(placementv1beta1.StagedUpdateRunConditionInitialized)), run.GetGeneration())).To(BeTrue())
+		g.Expect(status.StagesStatus).To(HaveLen(len(wantTargets)))
+		for i, want := range wantTargets {
+			var got []string
+			for _, cluster := range status.StagesStatus[i].Clusters {
+				got = append(got, cluster.ClusterName)
+			}
+			g.Expect(got).To(Equal(want))
+		}
+		g.Expect(status.DeletionStageStatus).NotTo(BeNil())
+		g.Expect(status.DeletionStageStatus.Clusters).To(BeEmpty())
+	}
+	Eventually(checkTargets, updateRunEventuallyDuration, eventuallyInterval).Should(Succeed())
+
+	By("Removing the captured canary and joining a member not in the plan")
+	leaveMemberForUpdateRun(allMemberClusters[1])
+	validateSelected(1)
+	rejoinLateMember()
+	validateSelected(2)
+
+	var approve func(string, string)
+	var setState func(placementv1beta1.State)
+	if runKey.Namespace == "" {
+		setState = func(state placementv1beta1.State) { updateClusterStagedUpdateRunState(runKey.Name, state) }
+		approve = func(nameFmt, taskType string) {
+			validateAndApproveClusterApprovalRequests(runKey.Name, envCanary, nameFmt, taskType)
+		}
+	} else {
+		setState = func(state placementv1beta1.State) { updateStagedUpdateRunState(runKey.Name, runKey.Namespace, state) }
+		approve = func(nameFmt, taskType string) {
+			validateAndApproveNamespacedApprovalRequests(runKey.Name, runKey.Namespace, envCanary, nameFmt, taskType)
+		}
+		setState(placementv1beta1.StateRun)
+	}
+	By("Approving both gates of the formerly nonempty canary stage")
+	approve(placementv1beta1.BeforeStageApprovalTaskNameFmt, placementv1beta1.BeforeStageTaskLabelValue)
+	checkSkip := func(g Gomega) {
+		checkTargets(g)
+		conditions := run.GetUpdateRunStatus().StagesStatus[0].Clusters[0].Conditions
+		skipped := meta.FindStatusCondition(conditions, string(placementv1beta1.ClusterUpdatingConditionSkipped))
+		g.Expect(condition.IsConditionStatusTrue(skipped, run.GetGeneration())).To(BeTrue())
+		g.Expect(skipped.Reason).To(Equal(condition.MemberClusterDepartedReason))
+		g.Expect(meta.FindStatusCondition(conditions, string(placementv1beta1.ClusterUpdatingConditionSucceeded))).To(BeNil())
+	}
+	Eventually(func(g Gomega) {
+		checkSkip(g)
+		g.Expect(run.GetUpdateRunStatus().StagesStatus[1].Clusters[0].Conditions).To(BeEmpty())
+	}, updateRunEventuallyDuration, eventuallyInterval).Should(Succeed())
+	By("Stopping and resuming without changing the skip or advancing the next stage")
+	setState(placementv1beta1.StateStop)
+	Eventually(func(g Gomega) {
+		checkSkip(g)
+		status := run.GetUpdateRunStatus()
+		progressing := meta.FindStatusCondition(status.Conditions, string(placementv1beta1.StagedUpdateRunConditionProgressing))
+		g.Expect(condition.IsConditionStatusFalse(progressing, run.GetGeneration())).To(BeTrue())
+		g.Expect(progressing.Reason).To(Equal(condition.UpdateRunStoppedReason))
+		g.Expect(status.StagesStatus[1].Clusters[0].Conditions).To(BeEmpty())
+	}, updateRunEventuallyDuration, eventuallyInterval).Should(Succeed())
+	setState(placementv1beta1.StateRun)
+	approve(placementv1beta1.AfterStageApprovalTaskNameFmt, placementv1beta1.AfterStageTaskLabelValue)
+	Eventually(func(g Gomega) {
+		checkSkip(g)
+		g.Expect(condition.IsConditionStatusTrue(meta.FindStatusCondition(run.GetUpdateRunStatus().Conditions, string(placementv1beta1.StagedUpdateRunConditionSucceeded)), run.GetGeneration())).To(BeTrue())
+	}, updateRunEventuallyDuration, eventuallyInterval).Should(Succeed())
 }
 
 func createClusterStagedUpdateStrategySucceed(strategyName string) *placementv1beta1.ClusterStagedUpdateStrategy {

@@ -544,8 +544,8 @@ type ClusterUpdatingStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	//
-	// Conditions is an array of current observed conditions for clusters. Empty if the cluster has not started updating.
-	// Known conditions are "Started", "Succeeded".
+	// Conditions is an array of current observed conditions for clusters. Empty before an update is started or skipped.
+	// Known conditions are "Started", "Succeeded", "Skipped".
 	// +kubebuilder:validation:Optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
@@ -565,6 +565,10 @@ const (
 	// - "True": The cluster updating is completed successfully.
 	// - "False": The cluster updating encountered an error and stopped.
 	ClusterUpdatingConditionSucceeded ClusterUpdatingStatusConditionType = "Succeeded"
+
+	// ClusterUpdatingConditionSkipped indicates that a captured update target was skipped before dispatch.
+	// A True condition is terminal and does not indicate that the workload was applied.
+	ClusterUpdatingConditionSkipped ClusterUpdatingStatusConditionType = "Skipped"
 )
 
 // StageTaskStatus defines the status of a pre or post update task of a stage.

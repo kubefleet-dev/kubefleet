@@ -650,6 +650,7 @@ func generateTestClusterSchedulingPolicySnapshot(idx, numberOfClusters int) *pla
 			},
 			Annotations: map[string]string{
 				"kubernetes-fleet.io/number-of-clusters": strconv.Itoa(numberOfClusters),
+				placementv1beta1.CRPGenerationAnnotation: "1",
 			},
 		},
 		Spec: placementv1beta1.SchedulingPolicySnapshotSpec{

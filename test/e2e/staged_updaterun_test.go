@@ -59,6 +59,42 @@ var _ = Describe("test RP rollout with staged update run", Label("resourceplacem
 		ensureCRPAndRelatedResourcesDeleted(crpName, allMemberClusters)
 	})
 
+	Context("Fixed membership for namespaced staged updates", Label("fixed-update-run-membership"), Serial, func() {
+		It("keeps the captured targets and gates after a departure and a late join", func() {
+			rejoinLateMember := leaveMemberForUpdateRun(allMemberClusters[2])
+			waitForNamespaceCollectionOnClusters(testNamespace, allMemberClusterNames[:2])
+			rp := &placementv1beta1.ResourcePlacement{
+				ObjectMeta: metav1.ObjectMeta{Name: rpName, Namespace: testNamespace, Finalizers: []string{customDeletionBlockerFinalizer}},
+				Spec: placementv1beta1.PlacementSpec{
+					ResourceSelectors: configMapSelector(),
+					Strategy:          placementv1beta1.RolloutStrategy{Type: placementv1beta1.ExternalRolloutStrategyType},
+				},
+			}
+			Expect(hubClient.Create(ctx, rp)).To(Succeed())
+			DeferCleanup(func() { ensureRPAndRelatedResourcesDeleted(client.ObjectKeyFromObject(rp), allMemberClusters) })
+			strategy := &placementv1beta1.StagedUpdateStrategy{
+				ObjectMeta: metav1.ObjectMeta{Name: strategyName, Namespace: testNamespace},
+				Spec:       fixedMembershipStrategySpec(),
+			}
+			Expect(hubClient.Create(ctx, strategy)).To(Succeed())
+			DeferCleanup(ensureStagedUpdateRunStrategyDeletion, strategyName, testNamespace)
+			validateSelected := func(count int) {
+				validateLatestSchedulingPolicySnapshot(rpName, testNamespace, policySnapshotIndex1st, count)
+			}
+			validateSelected(2)
+			runName := fmt.Sprintf(stagedUpdateRunNameWithSubIndexTemplate, GinkgoParallelProcess(), 0)
+			createStagedUpdateRunWithAutoCreatedSnapshot(runName, testNamespace, rpName, strategyName, placementv1beta1.StateInitialize)
+			DeferCleanup(ensureStagedUpdateRunDeletion, runName, testNamespace)
+
+			verifyFixedUpdateRunMembership(&placementv1beta1.StagedUpdateRun{ObjectMeta: metav1.ObjectMeta{Name: runName, Namespace: testNamespace}}, validateSelected, func() {
+				rejoinLateMember()
+				waitForNamespaceCollectionOnClusters(testNamespace, allMemberClusterNames[2:])
+			})
+			checkIfPlacedWorkResourcesOnMemberClustersInUpdateRun(allMemberClusters[:1])
+			checkIfRemovedConfigMapFromMemberClustersConsistently(allMemberClusters[1:])
+		})
+	})
+
 	Context("Test resource rollout with staged update run with auto-created resource snapshot when not specified", Ordered, func() {
 		updateRunNames := []string{}
 		var strategy *placementv1beta1.StagedUpdateStrategy

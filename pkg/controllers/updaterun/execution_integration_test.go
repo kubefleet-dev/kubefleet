@@ -19,6 +19,7 @@ package updaterun
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -1657,6 +1658,8 @@ var _ = Describe("UpdateRun execution tests - single stage", func() {
 			By("Updating the crp to use report diff mode")
 			crp.Spec.Strategy.ApplyStrategy = &placementv1beta1.ApplyStrategy{Type: placementv1beta1.ApplyStrategyTypeReportDiff}
 			Expect(k8sClient.Update(ctx, crp)).To(Succeed())
+			policySnapshot.Annotations[placementv1beta1.CRPGenerationAnnotation] = strconv.FormatInt(crp.Generation, 10)
+			Expect(k8sClient.Update(ctx, policySnapshot)).To(Succeed())
 
 			By("Creating a new clusterStagedUpdateRun")
 			Expect(k8sClient.Create(ctx, updateRun)).To(Succeed())
@@ -1750,6 +1753,8 @@ var _ = Describe("UpdateRun execution tests - single stage", func() {
 			By("Updating the crp to use report diff mode")
 			crp.Spec.Strategy.ApplyStrategy = &placementv1beta1.ApplyStrategy{Type: placementv1beta1.ApplyStrategyTypeReportDiff}
 			Expect(k8sClient.Update(ctx, crp)).To(Succeed())
+			policySnapshot.Annotations[placementv1beta1.CRPGenerationAnnotation] = strconv.FormatInt(crp.Generation, 10)
+			Expect(k8sClient.Update(ctx, policySnapshot)).To(Succeed())
 
 			By("Creating a new clusterStagedUpdateRun")
 			Expect(k8sClient.Create(ctx, updateRun)).To(Succeed())

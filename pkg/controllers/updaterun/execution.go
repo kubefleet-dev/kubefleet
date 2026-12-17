@@ -157,6 +157,10 @@ func (r *Reconciler) executeUpdatingStage(
 	updateRunStatus := updateRun.GetUpdateRunStatus()
 	updateRunSpec := updateRun.GetUpdateRunSpec()
 	updatingStageStatus := &updateRunStatus.StagesStatus[updatingStageIndex]
+	stageSelector, err := metav1.LabelSelectorAsSelector(updateRunStatus.UpdateStrategySnapshot.Stages[updatingStageIndex].LabelSelector)
+	if err != nil {
+		return 0, fmt.Errorf("%w: invalid selector in captured stage %q: %w", errStagedUpdatedAborted, updatingStageStatus.StageName, err)
+	}
 	// The parse error is ignored because the initialization should have caught it.
 	resourceIndex, _ := strconv.Atoi(updateRunStatus.ResourceSnapshotIndexUsed)
 	resourceSnapshotName := fmt.Sprintf(placementv1beta1.ResourceSnapshotNameFmt, updateRunSpec.PlacementName, resourceIndex)
@@ -175,13 +179,12 @@ func (r *Reconciler) executeUpdatingStage(
 	// Go through each cluster in the stage and check if it's updating/succeeded/failed.
 	for i := 0; i < len(updatingStageStatus.Clusters) && clusterUpdatingCount < maxConcurrency; i++ {
 		clusterStatus := &updatingStageStatus.Clusters[i]
-		clusterUpdateSucceededCond := meta.FindStatusCondition(clusterStatus.Conditions, string(placementv1beta1.ClusterUpdatingConditionSucceeded))
-		if condition.IsConditionStatusTrue(clusterUpdateSucceededCond, updateRun.GetGeneration()) {
-			// The cluster has been updated successfully.
+		if isClusterUpdateFinished(clusterStatus, updateRun.GetGeneration()) {
 			finishedClusterCount++
 			continue
 		}
 		clusterUpdatingCount++
+		clusterUpdateSucceededCond := meta.FindStatusCondition(clusterStatus.Conditions, string(placementv1beta1.ClusterUpdatingConditionSucceeded))
 		if condition.IsConditionStatusFalse(clusterUpdateSucceededCond, updateRun.GetGeneration()) {
 			// The cluster is marked as failed to update, this cluster is counted as updating cluster since it's not finished to avoid processing more clusters than maxConcurrency in this round.
 			failedErr := fmt.Errorf("the cluster `%s` in the stage %s has failed", clusterStatus.ClusterName, updatingStageStatus.StageName)
@@ -191,6 +194,17 @@ func (r *Reconciler) executeUpdatingStage(
 		}
 		// The cluster needs to be processed.
 		clusterStartedCond := meta.FindStatusCondition(clusterStatus.Conditions, string(placementv1beta1.ClusterUpdatingConditionStarted))
+		started := condition.IsConditionStatusTrue(clusterStartedCond, updateRun.GetGeneration())
+		skipped, err := r.skipBeforeDispatch(ctx, clusterStatus, stageSelector, started, updateRun)
+		if err != nil {
+			clusterUpdateErrors = append(clusterUpdateErrors, err)
+			continue
+		}
+		if skipped {
+			finishedClusterCount++
+			clusterUpdatingCount--
+			continue
+		}
 		binding, exists := toBeUpdatedBindingsMap[clusterStatus.ClusterName]
 		if !exists || binding == nil {
 			missingBindingErr := controller.NewUnexpectedBehaviorError(fmt.Errorf("the binding for cluster `%s` in stage `%s` is not found in the toBeUpdatedBindings map", clusterStatus.ClusterName, updatingStageStatus.StageName))
@@ -198,7 +212,7 @@ func (r *Reconciler) executeUpdatingStage(
 			clusterUpdateErrors = append(clusterUpdateErrors, fmt.Errorf("%w: %s", errStagedUpdatedAborted, missingBindingErr.Error()))
 			continue
 		}
-		if !condition.IsConditionStatusTrue(clusterStartedCond, updateRun.GetGeneration()) {
+		if !started {
 			// The cluster has not started updating yet.
 			if !isBindingSyncedWithClusterStatus(resourceSnapshotName, updateRun, binding, clusterStatus) {
 				klog.V(2).InfoS("Found the first cluster that needs to be updated", "cluster", clusterStatus.ClusterName, "stage", updatingStageStatus.StageName, "updateRun", updateRunRef)
@@ -300,14 +314,6 @@ func (r *Reconciler) executeUpdatingStage(
 	}
 
 	if finishedClusterCount == len(updatingStageStatus.Clusters) {
-		// Only record the metric once when transitioning from clusters updating to waiting/succeeded.
-		// Record only when the stage reason is still "Started", meaning clusters just finished and we haven't yet
-		// transitioned to waiting for after-stage tasks. On subsequent reconciles, the reason will be "Waiting",
-		// "Succeeded", or "Stopped" (if the update run was stopped), so the metric won't be recorded again.
-		progressingCond := meta.FindStatusCondition(updatingStageStatus.Conditions, string(placementv1beta1.StageUpdatingConditionProgressing))
-		if progressingCond != nil && progressingCond.Reason == condition.StageUpdatingStartedReason {
-			recordStageClusterUpdatingDuration(updatingStageStatus, updateRun)
-		}
 		return r.handleStageCompletion(ctx, updatingStageIndex, updateRun, updatingStageStatus)
 	}
 
@@ -325,9 +331,17 @@ func (r *Reconciler) handleStageCompletion(
 ) (time.Duration, error) {
 	updateRunRef := klog.KObj(updateRun)
 
-	// All the clusters in the stage have been updated.
+	// Record duration only on the transition from active updates to after-stage tasks.
+	progressing := meta.FindStatusCondition(updatingStageStatus.Conditions, string(placementv1beta1.StageUpdatingConditionProgressing))
+	if progressing != nil && progressing.Reason == condition.StageUpdatingStartedReason {
+		recordStageClusterUpdatingDuration(updatingStageStatus, updateRun)
+	}
+	// All the captured targets have succeeded or been skipped.
+	if updatingStageStatus.StartTime == nil {
+		updatingStageStatus.StartTime = new(metav1.Now())
+	}
 	markUpdateRunWaiting(updateRun, fmt.Sprintf(condition.UpdateRunWaitingMessageFmt, "after-stage", updatingStageStatus.StageName))
-	markStageUpdatingWaiting(updatingStageStatus, updateRun.GetGeneration(), "All clusters in the stage are updated, waiting for after-stage tasks to complete")
+	markStageUpdatingWaiting(updatingStageStatus, updateRun.GetGeneration(), "All clusters in the stage are updated or skipped, waiting for after-stage tasks to complete")
 	klog.V(2).InfoS("The stage has finished all cluster updating", "stage", updatingStageStatus.StageName, "updateRun", updateRunRef)
 	// Check if the after stage tasks are ready.
 	approved, waitTime, err := r.checkAfterStageTasksStatus(ctx, updatingStageIndex, updateRun)
@@ -828,7 +842,7 @@ func markStageUpdatingSucceeded(stageUpdatingStatus *placementv1beta1.StageUpdat
 		Status:             metav1.ConditionFalse,
 		ObservedGeneration: generation,
 		Reason:             condition.StageUpdatingSucceededReason,
-		Message:            "All clusters in the stage are updated and after-stage tasks are completed",
+		Message:            "All cluster updates and stage tasks are complete",
 	})
 	meta.SetStatusCondition(&stageUpdatingStatus.Conditions, metav1.Condition{
 		Type:               string(placementv1beta1.StageUpdatingConditionSucceeded),
