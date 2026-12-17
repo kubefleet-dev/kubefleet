@@ -686,7 +686,7 @@ func fieldManagersActual(memberClient client.Client, obj client.Object, fieldPat
 				continue
 			}
 			fields := map[string]any{}
-			if err := json.Unmarshal(managedFieldsEntry.FieldsV1.Raw, &fields); err != nil {
+			if err := json.Unmarshal(managedFieldsEntry.FieldsV1.GetRawBytes(), &fields); err != nil {
 				return fmt.Errorf("failed to unmarshal the managed fields of manager %s: %w", managedFieldsEntry.Manager, err)
 			}
 
