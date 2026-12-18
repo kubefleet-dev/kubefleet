@@ -25,7 +25,6 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 
 	admissionv1 "k8s.io/api/admission/v1"
@@ -104,35 +103,6 @@ func TestSelectedResourceRoutes(t *testing.T) {
 				}
 			}
 			t.Errorf("no create/update rule routes %s to %s", tc.resource, tc.path)
-		})
-	}
-}
-
-func TestAddToManagerRequiresAuthorizers(t *testing.T) {
-	tests := []struct {
-		name                string
-		placementAuthorizer bool
-		overrideAuthorizer  bool
-		wantErr             string
-	}{
-		{name: "missing placement authorizer", overrideAuthorizer: true, wantErr: "placement authorizer"},
-		{name: "missing override authorizer", placementAuthorizer: true, wantErr: "override authorizer"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var placementAuthorizer *authorization.PlacementAuthorizer
-			if tt.placementAuthorizer {
-				placementAuthorizer = &authorization.PlacementAuthorizer{}
-			}
-			var overrideAuthorizer *authorization.OverrideAuthorizer
-			if tt.overrideAuthorizer {
-				overrideAuthorizer = &authorization.OverrideAuthorizer{}
-			}
-			err := AddToManager(nil, nil, placementAuthorizer, overrideAuthorizer)
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("AddToManager() error = %v, want error containing %q", err, tt.wantErr)
-			}
 		})
 	}
 }
@@ -250,6 +220,23 @@ func TestSelectedResourceAuthorizationThroughRoutes(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("selected-resource authorization disabled", func(t *testing.T) {
+		mgr := &webhookManager{
+			FakeManager: testmanager.FakeManager{Client: reader},
+			server:      webhook.NewServer(webhook.Options{}),
+		}
+		if err := AddToManager(mgr, &Config{clientConnectionType: new(options.Service)}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				if !admit(t, mgr, tt.path, tt.operation, tt.object, tt.oldObject) {
+					t.Error("request denied with selected-resource authorization disabled, want allowed")
+				}
+			})
+		}
+	})
 
 	t.Run("CRP finalizer removal with unchanged spec", func(t *testing.T) {
 		sar.allowed, sar.reviews = false, 0
