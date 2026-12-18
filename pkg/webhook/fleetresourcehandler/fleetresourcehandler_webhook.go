@@ -7,6 +7,7 @@ import (
 	"regexp"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/klog/v2"
@@ -16,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	"github.com/kubefleet-dev/kubefleet/pkg/propertyprovider"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/validation"
 )
@@ -107,6 +109,11 @@ func (v *fleetResourceValidator) handleMemberCluster(req admission.Request) admi
 		return admission.Errored(http.StatusBadRequest, err)
 	}
 	if req.Operation == admissionv1.Update {
+		if req.SubResource == "status" {
+			if err := validatePropertyQuantities(currentMC.Status.Properties); err != nil {
+				return admission.Denied(err.Error())
+			}
+		}
 		var oldMC clusterv1beta1.MemberCluster
 		if err := v.decoder.DecodeRaw(req.OldObject, &oldMC); err != nil {
 			return admission.Errored(http.StatusBadRequest, err)
@@ -128,6 +135,15 @@ func (v *fleetResourceValidator) handleMemberCluster(req admission.Request) admi
 
 // handleFleetReservedNamespacedResource allows/denies the request to modify object after validation.
 func (v *fleetResourceValidator) handleFleetReservedNamespacedResource(ctx context.Context, req admission.Request) admission.Response {
+	if req.Kind == utils.IMCMetaGVK && req.Operation == admissionv1.Update && req.SubResource == "status" {
+		var currentIMC clusterv1beta1.InternalMemberCluster
+		if err := v.decodeRequestObject(req, &currentIMC); err != nil {
+			return admission.Errored(http.StatusBadRequest, err)
+		}
+		if err := validatePropertyQuantities(currentIMC.Status.Properties); err != nil {
+			return admission.Denied(err.Error())
+		}
+	}
 	var response admission.Response
 	if utils.IsFleetMemberNamespace(req.Namespace) {
 		// check to see if valid users other than member agent is making the request.
@@ -145,6 +161,20 @@ func (v *fleetResourceValidator) handleFleetReservedNamespacedResource(ctx conte
 	klog.V(3).InfoS(allowedMessageFleetReservedNamespacedResource,
 		"user", req.UserInfo.Username, "groups", req.UserInfo.Groups, "operation", req.Operation, "kind", req.RequestKind.Kind, "subResource", req.SubResource, "namespacedName", types.NamespacedName{Name: req.Name, Namespace: req.Namespace})
 	return admission.Allowed(allowedMessageFleetReservedNamespacedResource)
+}
+
+func validatePropertyQuantities(properties map[clusterv1beta1.PropertyName]clusterv1beta1.PropertyValue) error {
+	for name, property := range properties {
+		// ClusterProfile consumes these built-in inventory properties as text, not quantities.
+		switch name {
+		case propertyprovider.K8sVersionProperty, propertyprovider.ClusterCertificateAuthorityProperty:
+			continue
+		}
+		if _, err := resource.ParseQuantity(property.Value); err != nil {
+			return fmt.Errorf("status.properties[%q].value %q is not a valid Kubernetes quantity: %w", name, property.Value, err)
+		}
+	}
+	return nil
 }
 
 // handleEvent allows/denies request to modify event after validation.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
@@ -548,6 +549,60 @@ func TestHandleMemberCluster(t *testing.T) {
 		t.Run(testName, func(t *testing.T) {
 			gotResult := testCase.resourceValidator.handleMemberCluster(testCase.req)
 			assert.Equal(t, testCase.wantResponse, gotResult, utils.TestCaseMsg, testName)
+		})
+	}
+}
+
+func TestHandleClusterPropertyStatusUpdate(t *testing.T) {
+	v := &fleetResourceValidator{
+		decoder:          admission.NewDecoder(runtime.NewScheme()),
+		whiteListedUsers: []string{"status-writer"},
+	}
+	for _, kind := range []metav1.GroupVersionKind{
+		{Group: utils.MCMetaGVK.Group, Version: utils.MCMetaGVK.Version, Kind: utils.MCMetaGVK.Kind},
+		{Group: utils.IMCMetaGVK.Group, Version: utils.IMCMetaGVK.Version, Kind: utils.IMCMetaGVK.Kind},
+	} {
+		t.Run(kind.Kind, func(t *testing.T) {
+			for _, tc := range []struct {
+				name        string
+				value       string
+				wantAllowed bool
+			}{
+				{name: "quantity and text inventory", value: "16Gi", wantAllowed: true},
+				{name: "invalid property", value: "INVALID"},
+				{name: "empty property"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					req := admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+						Kind:        kind,
+						RequestKind: &kind,
+						Name:        mcName,
+						Operation:   admissionv1.Update,
+						SubResource: "status",
+						UserInfo:    authenticationv1.UserInfo{Username: "status-writer"},
+						OldObject:   runtime.RawExtension{Raw: []byte(`{}`)},
+						Object: runtime.RawExtension{Raw: fmt.Appendf(nil, `{"status":{"properties":{
+							"example.com/capacity":{"value":%q},
+							"k8s.io/k8s-version":{"value":"v1.33.0"},
+							"k8s.io/cluster-certificate-authority-data":{"value":"dGVzdC1jYQ=="}
+						}}}`, tc.value)},
+					}}
+					if kind.Kind == utils.IMCMetaGVK.Kind {
+						req.Namespace = "fleet-member-" + mcName
+					}
+
+					got := v.Handle(context.Background(), req)
+					if got.Allowed != tc.wantAllowed {
+						t.Fatalf("Handle(%s status value %q) = %+v, want Allowed=%t", kind.Kind, tc.value, got.Result, tc.wantAllowed)
+					}
+					if !tc.wantAllowed {
+						wantMessage := fmt.Sprintf(`status.properties["example.com/capacity"].value %q is not a valid Kubernetes quantity`, tc.value)
+						if got.Result == nil || !strings.Contains(got.Result.Message, wantMessage) {
+							t.Fatalf("Handle(%s status value %q) = %+v, want denial containing %q", kind.Kind, tc.value, got.Result, wantMessage)
+						}
+					}
+				})
+			}
 		})
 	}
 }
