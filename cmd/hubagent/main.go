@@ -249,7 +249,7 @@ func main() {
 			klog.ErrorS(err, "unable to create webhook config")
 			exitWithErrorFunc()
 		}
-		if err := SetupWebhook(mgr, webhookConfig); err != nil {
+		if err := SetupWebhook(mgr, webhookConfig, opts.WebhookAndAdmissionPolicyOpts.EnableSelectedResourceAuthorization); err != nil {
 			klog.ErrorS(err, "unable to set up webhook")
 			exitWithErrorFunc()
 		}
@@ -303,24 +303,28 @@ func main() {
 }
 
 // SetupWebhook registers the webhook config and webhook handlers with the manager.
-func SetupWebhook(mgr manager.Manager, webhookConfig *webhook.Config) error {
-	reviewer, err := authorization.NewReviewer(mgr.GetClient(), mgr.GetRESTMapper(), authorization.DefaultMaxConcurrentReviews)
-	if err != nil {
-		return fmt.Errorf("failed to create selected-resource authorization reviewer: %w", err)
-	}
-	placementAuthorizer, err := authorization.NewPlacementAuthorizer(
-		mgr.GetRESTMapper(),
-		reviewer,
-		validator.ResourceEligibilityChecker,
-		mgr.GetAPIReader(),
-		validator.ResourceInformer,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to create placement authorizer: %w", err)
-	}
-	overrideAuthorizer, err := authorization.NewOverrideAuthorizer(mgr.GetRESTMapper(), reviewer, validator.ResourceInformer)
-	if err != nil {
-		return fmt.Errorf("failed to create override authorizer: %w", err)
+func SetupWebhook(mgr manager.Manager, webhookConfig *webhook.Config, enableSelectedResourceAuthorization bool) error {
+	var placementAuthorizer validator.PlacementAuthorizer
+	var overrideAuthorizer validator.OverrideAuthorizer
+	if enableSelectedResourceAuthorization {
+		reviewer, err := authorization.NewReviewer(mgr.GetClient(), mgr.GetRESTMapper(), authorization.DefaultMaxConcurrentReviews)
+		if err != nil {
+			return fmt.Errorf("failed to create selected-resource authorization reviewer: %w", err)
+		}
+		placementAuthorizer, err = authorization.NewPlacementAuthorizer(
+			mgr.GetRESTMapper(),
+			reviewer,
+			validator.ResourceEligibilityChecker,
+			mgr.GetAPIReader(),
+			validator.ResourceInformer,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to create placement authorizer: %w", err)
+		}
+		overrideAuthorizer, err = authorization.NewOverrideAuthorizer(mgr.GetRESTMapper(), reviewer, validator.ResourceInformer)
+		if err != nil {
+			return fmt.Errorf("failed to create override authorizer: %w", err)
+		}
 	}
 	if err := mgr.Add(webhookConfig); err != nil {
 		klog.ErrorS(err, "unable to add WebhookConfig")

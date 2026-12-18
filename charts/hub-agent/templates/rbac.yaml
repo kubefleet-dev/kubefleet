@@ -3,10 +3,12 @@ kind: ClusterRole
 metadata:
   name: {{ include "hub-agent.fullname" . }}-role
 rules:
+  {{- if and .Values.enableWebhook .Values.enableSelectedResourceAuthorization }}
   # Placement and override webhooks authorize users against selected resources.
   - apiGroups: ["authorization.k8s.io"]
     resources: ["subjectaccessreviews"]
     verbs: ["create"]
+  {{- end }}
 
   # User-created placement resources. The hub-agent does not create or delete
   # these; it only adds/removes its cleanup finalizer via update.

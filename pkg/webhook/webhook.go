@@ -54,7 +54,7 @@ import (
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/cmd/hubagent/options"
-	"github.com/kubefleet-dev/kubefleet/pkg/utils/authorization"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils/validator"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/writefile"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/clusterresourceoverride"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/clusterresourceplacement"
@@ -145,13 +145,8 @@ var AddToManagerFleetResourceValidator func(manager.Manager, []string, bool) err
 var AddToManagerMemberclusterValidator func(manager.Manager, bool)
 
 // AddToManager registers the webhook handlers with the manager.
-func AddToManager(m manager.Manager, config *Config, placementAuthorizer *authorization.PlacementAuthorizer, overrideAuthorizer *authorization.OverrideAuthorizer) error {
-	if placementAuthorizer == nil {
-		return fmt.Errorf("placement authorizer must not be nil")
-	}
-	if overrideAuthorizer == nil {
-		return fmt.Errorf("override authorizer must not be nil")
-	}
+// Nil authorizers leave selected-resource authorization disabled.
+func AddToManager(m manager.Manager, config *Config, placementAuthorizer validator.PlacementAuthorizer, overrideAuthorizer validator.OverrideAuthorizer) error {
 	for _, f := range AddToManagerFuncs {
 		if err := f(m); err != nil {
 			return err

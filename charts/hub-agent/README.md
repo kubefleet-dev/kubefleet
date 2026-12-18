@@ -107,6 +107,7 @@ _See [helm install](https://helm.sh/docs/helm/helm_install/) for command documen
 | `tolerations` | Tolerations for hub-agent pods | `[]` |
 | `logVerbosity` | Log level (klog V logs) | `5` |
 | `enableWebhook` | Enable webhook server | `true` |
+| `enableSelectedResourceAuthorization` | Check requester access to resources selected by placements and overrides (`--enable-selected-resource-authorization`). Requires `enableWebhook=true`. | `false` |
 | `webhookServiceName` | Webhook service name | `fleetwebhook` |
 | `enableGuardRail` | Enable guard rail webhook configurations | `true` |
 | `webhookClientConnectionType` | Connection type for webhook client (service or url) | `service` |
