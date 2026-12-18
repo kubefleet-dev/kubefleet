@@ -344,5 +344,11 @@ type AppliedWorkList struct {
 
 // Set up the API types with the scheme builder.
 func init() {
-	SchemeBuilder.Register(&Work{}, &WorkList{}, &AppliedWork{}, &AppliedWorkList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&Work{}, &WorkList{},
+			&AppliedWork{}, &AppliedWorkList{},
+		)
+		return nil
+	})
 }

@@ -19,6 +19,7 @@ package v1beta1
 import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kubefleet-dev/kubefleet/apis"
@@ -386,5 +387,11 @@ func (b *ResourceBinding) SetBindingStatus(status ResourceBindingStatus) {
 }
 
 func init() {
-	SchemeBuilder.Register(&ClusterResourceBinding{}, &ClusterResourceBindingList{}, &ResourceBinding{}, &ResourceBindingList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&ClusterResourceBinding{}, &ClusterResourceBindingList{},
+			&ResourceBinding{}, &ResourceBindingList{},
+		)
+		return nil
+	})
 }

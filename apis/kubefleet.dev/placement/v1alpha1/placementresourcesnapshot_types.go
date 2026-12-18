@@ -164,6 +164,11 @@ type ClusterPlacementResourceSnapshotList struct {
 
 // Set up the API types with the scheme builder.
 func init() {
-	SchemeBuilder.Register(&PlacementResourceSnapshot{}, &PlacementResourceSnapshotList{})
-	SchemeBuilder.Register(&ClusterPlacementResourceSnapshot{}, &ClusterPlacementResourceSnapshotList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&PlacementResourceSnapshot{}, &PlacementResourceSnapshotList{},
+			&ClusterPlacementResourceSnapshot{}, &ClusterPlacementResourceSnapshotList{},
+		)
+		return nil
+	})
 }

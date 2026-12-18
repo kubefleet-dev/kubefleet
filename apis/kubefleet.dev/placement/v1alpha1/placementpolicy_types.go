@@ -19,6 +19,7 @@ package v1alpha1
 import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
@@ -626,6 +627,11 @@ type ClusterPlacementPolicyList struct {
 
 // Set up the API types with the scheme builder.
 func init() {
-	SchemeBuilder.Register(&PlacementPolicy{}, &PlacementPolicyList{})
-	SchemeBuilder.Register(&ClusterPlacementPolicy{}, &ClusterPlacementPolicyList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&PlacementPolicy{}, &PlacementPolicyList{},
+			&ClusterPlacementPolicy{}, &ClusterPlacementPolicyList{},
+		)
+		return nil
+	})
 }

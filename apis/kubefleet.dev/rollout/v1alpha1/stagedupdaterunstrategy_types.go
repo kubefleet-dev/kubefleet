@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
@@ -191,6 +192,11 @@ type ClusterStagedUpdateStrategyList struct {
 
 // Set up the API types with the scheme builder.
 func init() {
-	SchemeBuilder.Register(&StagedUpdateStrategy{}, &StagedUpdateStrategyList{})
-	SchemeBuilder.Register(&ClusterStagedUpdateStrategy{}, &ClusterStagedUpdateStrategyList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&StagedUpdateStrategy{}, &StagedUpdateStrategyList{},
+			&ClusterStagedUpdateStrategy{}, &ClusterStagedUpdateStrategyList{},
+		)
+		return nil
+	})
 }
