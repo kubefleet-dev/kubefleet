@@ -2,14 +2,18 @@ package fleetresourcehandler
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/pem"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -110,7 +114,7 @@ func (v *fleetResourceValidator) handleMemberCluster(req admission.Request) admi
 	}
 	if req.Operation == admissionv1.Update {
 		if req.SubResource == "status" {
-			if err := validatePropertyQuantities(currentMC.Status.Properties); err != nil {
+			if err := validatePropertyValues(currentMC.Status.Properties); err != nil {
 				return admission.Denied(err.Error())
 			}
 		}
@@ -140,7 +144,7 @@ func (v *fleetResourceValidator) handleFleetReservedNamespacedResource(ctx conte
 		if err := v.decodeRequestObject(req, &currentIMC); err != nil {
 			return admission.Errored(http.StatusBadRequest, err)
 		}
-		if err := validatePropertyQuantities(currentIMC.Status.Properties); err != nil {
+		if err := validatePropertyValues(currentIMC.Status.Properties); err != nil {
 			return admission.Denied(err.Error())
 		}
 	}
@@ -163,18 +167,51 @@ func (v *fleetResourceValidator) handleFleetReservedNamespacedResource(ctx conte
 	return admission.Allowed(allowedMessageFleetReservedNamespacedResource)
 }
 
-func validatePropertyQuantities(properties map[clusterv1beta1.PropertyName]clusterv1beta1.PropertyValue) error {
+// validatePropertyValues validates every cluster property value. The built-in cluster inventory
+// properties (Kubernetes version, API server entrypoint and CA data) are reported as text by
+// in-tree property providers and must match their own formats; all other properties must be
+// valid Kubernetes quantities so that the scheduler can compare them.
+func validatePropertyValues(properties map[clusterv1beta1.PropertyName]clusterv1beta1.PropertyValue) error {
 	for name, property := range properties {
-		// ClusterProfile consumes these built-in inventory properties as text, not quantities.
 		switch name {
-		case propertyprovider.K8sVersionProperty, propertyprovider.ClusterCertificateAuthorityProperty:
-			continue
-		}
-		if _, err := resource.ParseQuantity(property.Value); err != nil {
-			return fmt.Errorf("status.properties[%q].value %q is not a valid Kubernetes quantity: %w", name, property.Value, err)
+		case propertyprovider.K8sVersionProperty:
+			if _, err := version.ParseGeneric(property.Value); err != nil {
+				return fmt.Errorf("status.properties[%q].value %q is not a valid Kubernetes version: %w", name, property.Value, err)
+			}
+		case propertyprovider.ClusterEntryPointProperty:
+			if !isAbsoluteURL(property.Value) {
+				return fmt.Errorf("status.properties[%q].value %q is not a valid absolute URL", name, property.Value)
+			}
+		case propertyprovider.ClusterCertificateAuthorityProperty:
+			if !isCertificateAuthorityData(property.Value) {
+				return fmt.Errorf("status.properties[%q].value %q is not valid PEM or base64 encoded certificate authority data", name, property.Value)
+			}
+		default:
+			if _, err := resource.ParseQuantity(property.Value); err != nil {
+				return fmt.Errorf("status.properties[%q].value %q is not a valid Kubernetes quantity: %w", name, property.Value, err)
+			}
 		}
 	}
 	return nil
+}
+
+func isAbsoluteURL(value string) bool {
+	if _, err := url.ParseRequestURI(value); err != nil {
+		return false
+	}
+	u, err := url.Parse(value)
+	return err == nil && u.IsAbs() && u.Host != ""
+}
+
+func isCertificateAuthorityData(value string) bool {
+	if value == "" {
+		return false
+	}
+	if block, _ := pem.Decode([]byte(value)); block != nil {
+		return true
+	}
+	_, err := base64.StdEncoding.DecodeString(value)
+	return err == nil
 }
 
 // handleEvent allows/denies request to modify event after validation.
