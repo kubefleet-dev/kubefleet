@@ -83,6 +83,12 @@ helm upgrade hub-agent oci://ghcr.io/kubefleet-dev/kubefleet/charts/hub-agent \
 helm upgrade hub-agent kubefleet/hub-agent --namespace fleet-system
 ```
 
+The hub-agent authorizes placement and override requests against the requesting user's
+permissions on selected resources. Grant users `get` or `list` access for resources
+selected by placements, and `patch` or `delete` access for resources modified by
+overrides. The chart grants the hub-agent permission to create SubjectAccessReviews
+for these checks.
+
 _See [parameters](#parameters) below._
 
 _See [helm install](https://helm.sh/docs/helm/helm_install/) for command documentation._
@@ -101,6 +107,7 @@ _See [helm install](https://helm.sh/docs/helm/helm_install/) for command documen
 | `tolerations` | Tolerations for hub-agent pods | `[]` |
 | `logVerbosity` | Log level (klog V logs) | `5` |
 | `enableWebhook` | Enable webhook server | `true` |
+| `enableSelectedResourceAuthorization` | Check requester access to resources selected by placements and overrides (`--enable-selected-resource-authorization`). Requires `enableWebhook=true`. | `false` |
 | `webhookServiceName` | Webhook service name | `fleetwebhook` |
 | `enableGuardRail` | Enable guard rail webhook configurations | `true` |
 | `webhookClientConnectionType` | Connection type for webhook client (service or url) | `service` |

@@ -756,6 +756,7 @@ func TestWebhookOptions(t *testing.T) {
 			args:        []string{},
 			wantWebhookOpts: WebhookAndAdmissionPolicyOptions{
 				EnableWebhooks:                         true,
+				EnableSelectedResourceAuthorization:    false,
 				ClientConnectionType:                   "url",
 				ServiceName:                            "fleetwebhook",
 				EnableGuardRail:                        false,
@@ -773,6 +774,7 @@ func TestWebhookOptions(t *testing.T) {
 			flagSetName: "allSpecified",
 			args: []string{
 				"--enable-webhook=false",
+				"--enable-selected-resource-authorization=true",
 				"--webhook-client-connection-type=service",
 				"--webhook-service-name=customwebhook",
 				"--enable-guard-rail=true",
@@ -785,6 +787,7 @@ func TestWebhookOptions(t *testing.T) {
 			},
 			wantWebhookOpts: WebhookAndAdmissionPolicyOptions{
 				EnableWebhooks:                         false,
+				EnableSelectedResourceAuthorization:    true,
 				ClientConnectionType:                   "service",
 				ServiceName:                            "customwebhook",
 				EnableGuardRail:                        true,

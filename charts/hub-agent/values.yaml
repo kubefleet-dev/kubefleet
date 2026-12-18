@@ -17,6 +17,7 @@ logVerbosity: 5
 logFileMaxSize: ""
 
 enableWebhook: true
+enableSelectedResourceAuthorization: false
 webhookServiceName: fleetwebhook
 enableGuardRail: true
 webhookClientConnectionType: service

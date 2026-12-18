@@ -27,6 +27,9 @@ type WebhookAndAdmissionPolicyOptions struct {
 	// Enable the KubeFleet webhooks or not.
 	EnableWebhooks bool
 
+	// Authorize access to resources selected by placements and overrides. This option only applies if webhooks are enabled.
+	EnableSelectedResourceAuthorization bool
+
 	// The connection type used by the webhook client. Valid values are `url` and `service`.
 	// NOTE: at this moment this setting seems to be superficial, as even with the value set to `url`,
 	// the system would just compose a Kubernetes service URL based on the provided service name.
@@ -94,6 +97,13 @@ func (o *WebhookAndAdmissionPolicyOptions) AddFlags(flags *flag.FlagSet) {
 		"enable-webhook",
 		true,
 		"Enable the KubeFleet webhooks or not.",
+	)
+
+	flags.BoolVar(
+		&o.EnableSelectedResourceAuthorization,
+		"enable-selected-resource-authorization",
+		false,
+		"Authorize access to resources selected by placements and overrides. This option only applies if webhooks are enabled.",
 	)
 
 	flags.Var(

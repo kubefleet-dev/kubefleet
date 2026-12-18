@@ -1341,7 +1341,7 @@ func createClusterResourceOverrides(number int) {
 			Spec: placementv1beta1.ClusterResourceOverrideSpec{
 				ClusterResourceSelectors: []placementv1beta1.ResourceSelectorTerm{
 					{
-						Group:   "rbac.authorization.k8s.io/v1",
+						Group:   rbacv1.GroupName,
 						Kind:    "ClusterRole",
 						Version: "v1",
 						Name:    fmt.Sprintf("test-cluster-role-%d", i),

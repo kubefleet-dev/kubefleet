@@ -54,6 +54,7 @@ import (
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/cmd/hubagent/options"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils/validator"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/writefile"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/clusterresourceoverride"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/clusterresourceplacement"
@@ -65,6 +66,7 @@ import (
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/pod"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/replicaset"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/resourceoverride"
+	"github.com/kubefleet-dev/kubefleet/pkg/webhook/resourceplacement"
 
 	fleetnetworkingv1alpha1 "go.goms.io/fleet-networking/api/v1alpha1"
 )
@@ -142,13 +144,18 @@ var AddToManagerFuncs []func(manager.Manager) error
 var AddToManagerFleetResourceValidator func(manager.Manager, []string, bool) error
 var AddToManagerMemberclusterValidator func(manager.Manager, bool)
 
-// AddToManager adds all Controllers to the Manager
-func AddToManager(m manager.Manager, config *Config) error {
+// AddToManager registers the webhook handlers with the manager.
+// Nil authorizers leave selected-resource authorization disabled.
+func AddToManager(m manager.Manager, config *Config, placementAuthorizer validator.PlacementAuthorizer, overrideAuthorizer validator.OverrideAuthorizer) error {
 	for _, f := range AddToManagerFuncs {
 		if err := f(m); err != nil {
 			return err
 		}
 	}
+	clusterresourceplacement.Add(m, placementAuthorizer)
+	resourceplacement.Add(m, placementAuthorizer)
+	clusterresourceoverride.Add(m, overrideAuthorizer)
+	resourceoverride.Add(m, overrideAuthorizer)
 	AddToManagerMemberclusterValidator(m, config.networkingAgentsEnabled)
 	return AddToManagerFleetResourceValidator(m, config.whiteListedUsers, config.denyModifyMemberClusterLabels)
 }
@@ -539,6 +546,18 @@ func (w *Config) buildFleetValidatingWebhooks() []admv1.ValidatingWebhook {
 	})
 
 	webHooks = append(webHooks,
+		admv1.ValidatingWebhook{
+			Name:                    "fleet.resourceplacementv1beta1.validating",
+			ClientConfig:            w.createClientConfig(resourceplacement.ValidationPath),
+			FailurePolicy:           &failFailurePolicy,
+			SideEffects:             &sideEffortsNone,
+			AdmissionReviewVersions: admissionReviewVersions,
+			Rules: []admv1.RuleWithOperations{{
+				Operations: []admv1.OperationType{admv1.Create, admv1.Update},
+				Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{placementv1beta1.GroupVersion.Version}, []string{placementv1beta1.ResourcePlacementResource}, &namespacedScope),
+			}},
+			TimeoutSeconds: longWebhookTimeout,
+		},
 		admv1.ValidatingWebhook{
 			Name:                    "fleet.membercluster.validating",
 			ClientConfig:            w.createClientConfig(membercluster.ValidationPath),
