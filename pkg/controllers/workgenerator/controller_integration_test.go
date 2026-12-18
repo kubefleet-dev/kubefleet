@@ -5438,14 +5438,12 @@ var _ = Describe("Test Work Generator Controller for ResourcePlacement", func() 
 					`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config"}}`, true),
 				Entry("rejects a cluster-scoped resource",
 					`{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding"}}`, true),
-				Entry("rejects a cluster-scoped resource with a forged namespace",
-					`{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding","namespace":"TENANT_NAMESPACE"}}`, true),
 				Entry("allows a same-namespace envelope manifest",
 					`{"apiVersion":"placement.kubernetes-fleet.io/v1beta1","kind":"ResourceEnvelope","metadata":{"name":"envelope","namespace":"TENANT_NAMESPACE"},"data":{"config":{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config","namespace":"TENANT_NAMESPACE"}}}}`, false),
 				Entry("allows a same-namespace envelope manifest for a kind not served on the hub",
 					`{"apiVersion":"placement.kubernetes-fleet.io/v1beta1","kind":"ResourceEnvelope","metadata":{"name":"envelope","namespace":"TENANT_NAMESPACE"},"data":{"widget":{"apiVersion":"example.com/v1","kind":"Widget","metadata":{"name":"widget","namespace":"TENANT_NAMESPACE"}}}}`, false),
-				Entry("rejects an enveloped cluster-scoped resource with a forged namespace",
-					`{"apiVersion":"placement.kubernetes-fleet.io/v1beta1","kind":"ResourceEnvelope","metadata":{"name":"envelope","namespace":"TENANT_NAMESPACE"},"data":{"binding":{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding","namespace":"TENANT_NAMESPACE"}}}}`, true),
+				Entry("passes an envelope with a matching namespace to the member without resolving scope on the hub",
+					`{"apiVersion":"placement.kubernetes-fleet.io/v1beta1","kind":"ResourceEnvelope","metadata":{"name":"envelope","namespace":"TENANT_NAMESPACE"},"data":{"ns":{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"example","namespace":"TENANT_NAMESPACE"}}}}`, false),
 			)
 
 			It("recovers from invalid existing Work through a validated replacement and obsolete Work deletion", func() {

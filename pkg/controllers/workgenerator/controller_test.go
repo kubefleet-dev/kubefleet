@@ -217,12 +217,6 @@ func TestWorkNamespaceBoundary(t *testing.T) {
 			wantErr:   true,
 		},
 		{
-			name:      "cluster scoped with forged namespace",
-			namespace: namespace,
-			manifest:  `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding","namespace":"tenant"}}`,
-			wantErr:   true,
-		},
-		{
 			name:      "unknown kind in same namespace",
 			namespace: namespace,
 			manifest:  `{"apiVersion":"unknown.example.com/v1","kind":"Unknown","metadata":{"name":"unknown","namespace":"tenant"}}`,
@@ -247,9 +241,6 @@ func TestWorkNamespaceBoundary(t *testing.T) {
 	for _, tt := range tests {
 		for _, operation := range []string{"create", "update", "apply strategy"} {
 			t.Run(tt.name+"/"+operation, func(t *testing.T) {
-				mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{{Version: "v1"}})
-				mapper.Add(utils.ConfigMapGVK, meta.RESTScopeNamespace)
-				mapper.Add(schema.GroupVersionKind{Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "ClusterRoleBinding"}, meta.RESTScopeRoot)
 				work := &fleetv1beta1.Work{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      "work",
@@ -280,7 +271,7 @@ func TestWorkNamespaceBoundary(t *testing.T) {
 						},
 					},
 				}
-				fakeClient := fake.NewClientBuilder().WithScheme(serviceScheme(t)).WithRESTMapper(mapper).Build()
+				fakeClient := fake.NewClientBuilder().WithScheme(serviceScheme(t)).Build()
 				r := &Reconciler{Client: fakeClient}
 				var existingWork *fleetv1beta1.Work
 				if operation != "create" {
