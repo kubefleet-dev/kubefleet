@@ -223,9 +223,14 @@ func TestWorkNamespaceBoundary(t *testing.T) {
 			wantErr:   true,
 		},
 		{
-			name:      "unknown kind",
+			name:      "unknown kind in same namespace",
 			namespace: namespace,
 			manifest:  `{"apiVersion":"unknown.example.com/v1","kind":"Unknown","metadata":{"name":"unknown","namespace":"tenant"}}`,
+		},
+		{
+			name:      "unknown kind in another namespace",
+			namespace: namespace,
+			manifest:  `{"apiVersion":"unknown.example.com/v1","kind":"Unknown","metadata":{"name":"unknown","namespace":"other"}}`,
 			wantErr:   true,
 		},
 		{

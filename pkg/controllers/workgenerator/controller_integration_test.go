@@ -5442,9 +5442,70 @@ var _ = Describe("Test Work Generator Controller for ResourcePlacement", func() 
 					`{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding","namespace":"TENANT_NAMESPACE"}}`, true),
 				Entry("allows a same-namespace envelope manifest",
 					`{"apiVersion":"placement.kubernetes-fleet.io/v1beta1","kind":"ResourceEnvelope","metadata":{"name":"envelope","namespace":"TENANT_NAMESPACE"},"data":{"config":{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config","namespace":"TENANT_NAMESPACE"}}}}`, false),
+				Entry("allows a same-namespace envelope manifest for a kind not served on the hub",
+					`{"apiVersion":"placement.kubernetes-fleet.io/v1beta1","kind":"ResourceEnvelope","metadata":{"name":"envelope","namespace":"TENANT_NAMESPACE"},"data":{"widget":{"apiVersion":"example.com/v1","kind":"Widget","metadata":{"name":"widget","namespace":"TENANT_NAMESPACE"}}}}`, false),
 				Entry("rejects an enveloped cluster-scoped resource with a forged namespace",
 					`{"apiVersion":"placement.kubernetes-fleet.io/v1beta1","kind":"ResourceEnvelope","metadata":{"name":"envelope","namespace":"TENANT_NAMESPACE"},"data":{"binding":{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding","namespace":"TENANT_NAMESPACE"}}}}`, true),
 			)
+
+			It("recovers from invalid existing Work through a validated replacement and obsolete Work deletion", func() {
+				snapshot := generateResourceSnapshot(2, 1, 0, [][]byte{
+					[]byte(fmt.Sprintf(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config","namespace":"%s"}}`, testRPNamespace)),
+				})
+				Expect(k8sClient.Create(ctx, snapshot)).Should(Succeed())
+				DeferCleanup(func() {
+					Expect(k8sClient.Delete(ctx, snapshot)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
+				})
+
+				By("creating invalid Work left from before the namespace boundary check")
+				workNameBase := fmt.Sprintf(placementv1beta1.WorkNameBaseFmt, testRPNamespace, testRPName)
+				replacedWorkName := fmt.Sprintf(placementv1beta1.FirstWorkNameFmt, workNameBase)
+				obsoleteWorkName := fmt.Sprintf(placementv1beta1.WorkNameWithEnvelopeCRFmt, workNameBase, "stale")
+				invalidManifest := []byte(`{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding"}}`)
+				for _, name := range []string{replacedWorkName, obsoleteWorkName} {
+					Expect(k8sClient.Create(ctx, &placementv1beta1.Work{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      name,
+							Namespace: memberClusterNamespaceName,
+							Labels: map[string]string{
+								placementv1beta1.PlacementTrackingLabel:           testRPName,
+								placementv1beta1.ParentBindingLabel:               "binding-" + snapshot.Name,
+								placementv1beta1.ParentNamespaceLabel:             testRPNamespace,
+								placementv1beta1.ParentResourceSnapshotIndexLabel: "1",
+							},
+						},
+						Spec: placementv1beta1.WorkSpec{
+							Workload: placementv1beta1.WorkloadTemplate{
+								Manifests: []placementv1beta1.Manifest{{RawExtension: runtime.RawExtension{Raw: invalidManifest}}},
+							},
+						},
+					})).Should(Succeed())
+				}
+
+				By("binding to a corrected snapshot with a changed apply strategy")
+				createResourceBinding(&binding, placementv1beta1.ResourceBindingSpec{
+					State:                placementv1beta1.BindingStateBound,
+					ResourceSnapshotName: snapshot.Name,
+					TargetCluster:        memberClusterName,
+					ApplyStrategy:        &placementv1beta1.ApplyStrategy{Type: placementv1beta1.ApplyStrategyTypeServerSideApply},
+				})
+
+				Eventually(func(g Gomega) {
+					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(binding), binding)).Should(Succeed())
+					c := binding.GetCondition(string(placementv1beta1.ResourceBindingWorkSynchronized))
+					g.Expect(condition.IsConditionStatusTrue(c, binding.Generation)).Should(BeTrue(), "WorkSynchronized condition: %v", c)
+
+					var work placementv1beta1.Work
+					g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: replacedWorkName, Namespace: memberClusterNamespaceName}, &work)).Should(Succeed())
+					g.Expect(work.Labels[placementv1beta1.ParentResourceSnapshotIndexLabel]).Should(Equal("2"))
+					g.Expect(work.Spec.Workload.Manifests).Should(HaveLen(1))
+					g.Expect(string(work.Spec.Workload.Manifests[0].Raw)).Should(ContainSubstring(`"kind":"ConfigMap"`))
+					g.Expect(work.Spec.ApplyStrategy).Should(Equal(binding.Spec.ApplyStrategy))
+
+					err := k8sClient.Get(ctx, types.NamespacedName{Name: obsoleteWorkName, Namespace: memberClusterNamespaceName}, &placementv1beta1.Work{})
+					g.Expect(errors.IsNotFound(err)).Should(BeTrue(), "Get() obsolete work = %v, want not found", err)
+				}, timeout, interval).Should(Succeed())
+			})
 		})
 
 		Context("Test ResourceBinding with single resource snapshot lifecycle", func() {

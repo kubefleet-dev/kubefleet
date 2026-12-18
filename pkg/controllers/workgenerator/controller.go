@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"go.uber.org/atomic"
@@ -438,11 +439,23 @@ func (r *Reconciler) syncAllWork(ctx context.Context, resourceBinding fleetv1bet
 	// words, even if a work has become stranded (i.e., it is linked to a resource snapshot that
 	// is no longer present in the system), it should still be able to receive the latest apply
 	// strategy update.
+	//
+	// A strategy-only write rejected by validation does not abort the sync, so that a validated
+	// replacement or the deletion of an obsolete Work can still recover from an invalid existing Work.
+	var mu sync.Mutex
+	rejectedWork := make(map[string]error)
+	recoveredWork := make(map[string]bool)
 	errs, cctx := errgroup.WithContext(ctx)
 	for workName := range existingWorks {
 		w := existingWorks[workName]
 		errs.Go(func() error {
 			updated, err := r.syncApplyStrategy(ctx, resourceBinding, w)
+			if errors.Is(err, controller.ErrUserError) {
+				mu.Lock()
+				rejectedWork[w.Name] = err
+				mu.Unlock()
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -556,6 +569,9 @@ func (r *Reconciler) syncAllWork(ctx context.Context, resourceBinding fleetv1bet
 				}
 				if updated {
 					updateAny.Store(true)
+					mu.Lock()
+					recoveredWork[w.Name] = true
+					mu.Unlock()
 				}
 				return nil
 			})
@@ -584,6 +600,12 @@ func (r *Reconciler) syncAllWork(ctx context.Context, resourceBinding fleetv1bet
 	// wait for all the create/update/delete requests to finish
 	if updateErr := errs.Wait(); updateErr != nil {
 		return &syncResult{}, updateErr
+	}
+	// Report a rejected strategy-only write unless the Work was replaced or deleted above.
+	for name, rejectErr := range rejectedWork {
+		if _, active := activeWork[name]; active && !recoveredWork[name] {
+			return &syncResult{workUpdated: updateAny.Load()}, rejectErr
+		}
 	}
 	klog.V(2).InfoS("Successfully synced all the work associated with the resourceBinding", "updateAny", updateAny.Load(), "resourceBinding", resourceBindingRef)
 	return &syncResult{workUpdated: updateAny.Load()}, nil
@@ -691,14 +713,14 @@ func (r *Reconciler) syncApplyStrategy(
 	resourceBinding fleetv1beta1.BindingObj,
 	existingWork *fleetv1beta1.Work,
 ) (bool, error) {
-	if err := r.validateWorkNamespace(existingWork, resourceBinding.GetNamespace()); err != nil {
-		klog.ErrorS(err, "Work violates the binding namespace boundary", "work", klog.KObj(existingWork), "binding", klog.KObj(resourceBinding))
-		return false, err
-	}
-
 	// Skip the update if no change on apply strategy is needed.
 	if equality.Semantic.DeepEqual(existingWork.Spec.ApplyStrategy, resourceBinding.GetBindingSpec().ApplyStrategy) {
 		return false, nil
+	}
+
+	if err := r.validateWorkNamespace(existingWork, resourceBinding.GetNamespace()); err != nil {
+		klog.ErrorS(err, "Work violates the binding namespace boundary", "work", klog.KObj(existingWork), "binding", klog.KObj(resourceBinding))
+		return false, err
 	}
 
 	// Update the apply strategy on the work.
@@ -803,8 +825,7 @@ func generateSnapshotWorkObj(workName string, resourceBinding fleetv1beta1.Bindi
 	}
 }
 
-// validateWorkNamespace confines namespaced placements to namespaced resources in their own namespace.
-// It checks the final manifests, including envelope contents and override results.
+// validateWorkNamespace checks the namespace of final manifests and rejects hub-known cluster-scoped kinds.
 func (r *Reconciler) validateWorkNamespace(work *fleetv1beta1.Work, namespace string) error {
 	if namespace == "" {
 		return nil
@@ -815,19 +836,20 @@ func (r *Reconciler) validateWorkNamespace(work *fleetv1beta1.Work, namespace st
 			return controller.NewUserError(fmt.Errorf("invalid manifest %d in work %s: %w", i, klog.KObj(work), err))
 		}
 		gvk := obj.GroupVersionKind()
+		if obj.GetNamespace() != namespace {
+			return controller.NewUserError(fmt.Errorf("manifest %d (%s) in work %s has namespace %q; binding namespace is %q", i, gvk, klog.KObj(work), obj.GetNamespace(), namespace))
+		}
 		mapping, err := r.RESTMapper().RESTMapping(gvk.GroupKind(), gvk.Version)
+		// An envelope can contain a kind served only on the member cluster.
+		if meta.IsNoMatchError(err) {
+			continue
+		}
 		if err != nil {
 			scopeErr := fmt.Errorf("cannot resolve scope of manifest %d (%s) in work %s: %w", i, gvk, klog.KObj(work), err)
-			if meta.IsNoMatchError(err) {
-				return controller.NewUserError(scopeErr)
-			}
 			return controller.NewAPIServerError(true, scopeErr)
 		}
 		if mapping.Scope.Name() != meta.RESTScopeNameNamespace {
 			return controller.NewUserError(fmt.Errorf("manifest %d (%s) in work %s is cluster-scoped; binding namespace is %q", i, gvk, klog.KObj(work), namespace))
-		}
-		if obj.GetNamespace() != namespace {
-			return controller.NewUserError(fmt.Errorf("manifest %d (%s) in work %s has namespace %q; binding namespace is %q", i, gvk, klog.KObj(work), obj.GetNamespace(), namespace))
 		}
 	}
 	return nil
