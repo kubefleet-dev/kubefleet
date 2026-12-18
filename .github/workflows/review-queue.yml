@@ -1,0 +1,169 @@
+name: Review Queue
+
+# Builds the review queue page (hack/review-queue) from the open pull requests.
+#
+# On a pull request that changes the page, it runs the tests and attaches the
+# built page to the run, so reviewers can open what would be published.
+#
+# Once publishing is on, it publishes the page to GitHub Pages at /review-queue/,
+# together with the Helm chart repository from the gh-pages branch at /charts/.
+# It runs every hour, and again after every Release run so a new
+# chart is served within minutes. Publishing is off until the repository
+# variable REVIEW_QUEUE_PUBLISH is "true" and Pages deploys from GitHub Actions.
+
+on:
+  schedule:
+    - cron: "17 * * * *" # Every hour at minute 17
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch: {}
+  pull_request:
+    branches: [main]
+    paths:
+      - "hack/review-queue/**"
+      - ".github/workflows/review-queue.yml"
+
+permissions:
+  contents: read
+
+# Pull requests cancel their own older runs. Runs that publish wait for each other.
+concurrency:
+  group: review-queue-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  queue:
+    name: Test and build
+    if: github.event_name == 'pull_request' || (vars.REVIEW_QUEUE_PUBLISH == 'true' && github.repository == 'kubefleet-dev/kubefleet')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      # The full history is needed to find who committed to the changed files.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Test the rules
+        run: python3 -m unittest discover -s hack/review-queue -v
+
+      - name: Build the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 hack/review-queue/build.py --repo "${GITHUB_REPOSITORY}" --ref HEAD --out _site/review-queue
+          cp hack/review-queue/index.html _site/review-queue/
+
+      - name: Summarize
+        run: |
+          python3 - >> "${GITHUB_STEP_SUMMARY}" <<'EOF'
+          import collections, json
+          data = json.load(open("_site/review-queue/data.json"))
+          people = [p for p in data["pulls"] if not p["bot"]]
+          kinds = collections.Counter("unassigned" if p["kind"] == "reviewer" and not p["who"] else p["kind"] for p in people)
+          names = [("unassigned", "Needs a reviewer"), ("reviewer", "Waiting on a reviewer"), ("author", "Waiting on the author"),
+                   ("blocked", "Blocked by another pull request"), ("merge", "Ready to merge"), ("draft", "Draft")]
+          print(f"### Review queue for {data['repo']}\n")
+          print(f"{len(people)} open pull requests, not counting {len(data['pulls']) - len(people)} from bots.\n")
+          print("| State | Pull requests |\n| --- | --- |")
+          for kind, label in names:
+              print(f"| {label} | {kinds[kind]} |")
+          EOF
+
+      - name: Upload the page
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: review-queue-page
+          path: _site/review-queue
+          # Reviewers open it from a pull request. A publishing run only hands it to the next job.
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 1 }}
+
+  # The charts are published even when the page could not be built, so a failing
+  # test or a GitHub API error never holds back a release's charts.
+  site:
+    name: Assemble the site
+    needs: queue
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && vars.REVIEW_QUEUE_PUBLISH == 'true' && github.repository == 'kubefleet-dev/kubefleet' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Add the Helm chart repository
+        run: |
+          set -euo pipefail
+          mkdir -p _site
+          git fetch --depth=1 origin gh-pages
+          git archive FETCH_HEAD charts | tar -x -C _site
+          test -s _site/charts/index.yaml
+
+      - name: Add the new page
+        if: needs.queue.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-queue-page
+          path: _site/review-queue
+
+      - name: Keep the last published page
+        if: needs.queue.result != 'success'
+        env:
+          PAGE_URL: https://kubefleet-dev.github.io/kubefleet/review-queue
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          for f in index.html data.js data.json; do
+            if ! curl -fsS --retry 3 -o "${tmp}/${f}" "${PAGE_URL}/${f}"; then
+              echo "::warning::No published page to keep, so this deploy carries only the charts."
+              exit 0
+            fi
+          done
+          mkdir -p _site/review-queue
+          mv "${tmp}"/* _site/review-queue/
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  publish:
+    name: Publish
+    needs: site
+    if: ${{ !cancelled() && needs.site.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    # One deploy at a time, and a newer run never cancels a deploy in flight.
+    concurrency:
+      group: review-queue-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}review-queue/
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
