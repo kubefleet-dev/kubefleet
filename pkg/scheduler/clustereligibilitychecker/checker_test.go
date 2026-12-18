@@ -53,7 +53,7 @@ func TestIsClusterEligible(t *testing.T) {
 					DeletionTimestamp: &deleteTime,
 				},
 			},
-			wantReasonPrefix: "cluster has left the fleet",
+			wantReasonPrefix: "cluster is leaving the fleet",
 		},
 		{
 			name: "no member agent status",

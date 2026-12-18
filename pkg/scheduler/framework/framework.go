@@ -305,18 +305,18 @@ func (f *framework) RunSchedulingCycleFor(ctx context.Context, placementKey queu
 
 	// Parse the bindings, find out
 	//
-	// * bound bindings, i.e., bindings that are associated with a normally operating cluster and
-	//   have been cleared for processing by the rollout controller; and
-	// * scheduled bindings, i.e., bindings that have been associated with a normally operating cluster,
-	//   but have not yet been cleared for processing by the rollout controller; and
+	// * bound bindings, i.e., bindings that are associated with a cluster that is still in the fleet
+	//   and have been cleared for processing by the rollout controller; and
+	// * scheduled bindings, i.e., bindings that have been associated with a cluster that is still in
+	//   the fleet, but have not yet been cleared for processing by the rollout controller; and
 	// * obsolete bindings, i.e., bindings that are scheduled in accordance with an out-of-date
 	//   (i.e., no longer active) scheduling policy snapshot; it may or may have been cleared for
 	//   processing by the rollout controller; and
 	// * unscheduled bindings, i.e., bindings that are marked as unscheduled in the previous round
 	//   of scheduling activity; it can either produced by the same or different policy snapshot; and
-	// * dangling bindings, i.e., bindings that are associated with a cluster that is no longer
-	//   in a normally operating state (the cluster has left the fleet, or is in the state of leaving),
-	//   yet has not been marked as unscheduled by the scheduler; and
+	// * dangling bindings, i.e., bindings that are associated with a cluster that has left the fleet
+	//   (its member cluster object is gone), yet has not been marked as unscheduled by the scheduler;
+	//   bindings on a cluster that is still leaving are not dangling; and
 	// * deleting bindings, i.e., bindings that have a deletionTimeStamp on them.
 	// Any deleted binding is also ignored.
 	// Note that bindings marked as unscheduled are ignored by the scheduler, as they
