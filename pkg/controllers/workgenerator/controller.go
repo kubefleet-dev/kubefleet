@@ -486,6 +486,10 @@ func (r *Reconciler) syncAllWork(ctx context.Context, resourceBinding fleetv1bet
 		if errors.Is(err, errResourceSnapshotNotFound) {
 			// the resourceIndex is deleted but the works might still be up to date with the binding.
 			if areAllWorkSynced(existingWorks, resourceBinding, resourceOverrideSnapshotHash, clusterResourceOverrideSnapshotHash) {
+				// Without the snapshot, a rejected Work cannot be replaced or deleted.
+				for _, rejectErr := range rejectedWork {
+					return &syncResult{workUpdated: updateAny.Load()}, rejectErr
+				}
 				klog.V(2).InfoS("All the works are synced with the resourceBinding even if the resource snapshot index is removed", "resourceBinding", resourceBindingRef)
 				return &syncResult{workUpdated: updateAny.Load()}, nil
 			}

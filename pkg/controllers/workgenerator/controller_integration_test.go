@@ -5504,6 +5504,58 @@ var _ = Describe("Test Work Generator Controller for ResourcePlacement", func() 
 					g.Expect(errors.IsNotFound(err)).Should(BeTrue(), "Get() obsolete work = %v, want not found", err)
 				}, timeout, interval).Should(Succeed())
 			})
+
+			It("reports a rejected apply strategy update when the snapshot is missing", func() {
+				snapshotName := fmt.Sprintf(placementv1beta1.ResourceSnapshotNameFmt, testRPName, 3)
+				workNameBase := fmt.Sprintf(placementv1beta1.WorkNameBaseFmt, testRPNamespace, testRPName)
+				work := &placementv1beta1.Work{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      fmt.Sprintf(placementv1beta1.FirstWorkNameFmt, workNameBase),
+						Namespace: memberClusterNamespaceName,
+						Labels: map[string]string{
+							placementv1beta1.PlacementTrackingLabel:           testRPName,
+							placementv1beta1.ParentBindingLabel:               "binding-" + snapshotName,
+							placementv1beta1.ParentNamespaceLabel:             testRPNamespace,
+							placementv1beta1.ParentResourceSnapshotIndexLabel: "3",
+						},
+						Annotations: map[string]string{
+							placementv1beta1.ParentResourceSnapshotNameAnnotation: snapshotName,
+						},
+					},
+					Spec: placementv1beta1.WorkSpec{
+						Workload: placementv1beta1.WorkloadTemplate{
+							Manifests: []placementv1beta1.Manifest{{RawExtension: runtime.RawExtension{
+								Raw: []byte(`{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding"}}`),
+							}}},
+						},
+					},
+				}
+				Expect(k8sClient.Create(ctx, work)).Should(Succeed())
+				DeferCleanup(func() {
+					Expect(k8sClient.Delete(ctx, work)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
+				})
+
+				createResourceBinding(&binding, placementv1beta1.ResourceBindingSpec{
+					State:                placementv1beta1.BindingStateBound,
+					ResourceSnapshotName: snapshotName,
+					TargetCluster:        memberClusterName,
+					ApplyStrategy:        &placementv1beta1.ApplyStrategy{Type: placementv1beta1.ApplyStrategyTypeServerSideApply},
+				})
+
+				Eventually(func(g Gomega) {
+					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(binding), binding)).Should(Succeed())
+					c := binding.GetCondition(string(placementv1beta1.ResourceBindingWorkSynchronized))
+					g.Expect(c).ShouldNot(BeNil())
+					g.Expect(c.ObservedGeneration).Should(Equal(binding.Generation))
+					g.Expect(c.Status).Should(Equal(metav1.ConditionFalse))
+					g.Expect(c.Message).Should(ContainSubstring("binding namespace"))
+				}, timeout, interval).Should(Succeed())
+				Consistently(func(g Gomega) {
+					var got placementv1beta1.Work
+					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(work), &got)).Should(Succeed())
+					g.Expect(got.Spec.ApplyStrategy).Should(BeNil())
+				}, duration, interval).Should(Succeed())
+			})
 		})
 
 		Context("Test ResourceBinding with single resource snapshot lifecycle", func() {
