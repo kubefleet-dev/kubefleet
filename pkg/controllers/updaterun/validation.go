@@ -22,6 +22,7 @@ import (
 	"reflect"
 
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/klog/v2"
 
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
@@ -38,42 +39,29 @@ func (r *Reconciler) validate(
 	ctx context.Context,
 	updateRun placementv1beta1.UpdateRunObj,
 ) (int, []placementv1beta1.BindingObj, []placementv1beta1.BindingObj, error) {
-	// Some of the validating function changes the object, so we need to make a copy of the object.
+	// Shared initialization helpers record observations on this copy, never on the running plan.
 	updateRunRef := klog.KObj(updateRun)
 	updateRunStatus := updateRun.GetUpdateRunStatus()
 	updateRunCopy := updateRun.DeepCopyObject().(placementv1beta1.UpdateRunObj)
-	updateRunCopyStatus := updateRunCopy.GetUpdateRunStatus()
 	klog.V(2).InfoS("Start to validate the updateRun", "updateRun", updateRunRef)
 
 	// Validate the Placement object referenced by the UpdateRun.
-	_, placementNamespacedName, err := r.validatePlacement(ctx, updateRunCopy)
+	placement, placementNamespacedName, err := r.validatePlacement(ctx, updateRunCopy)
 	if err != nil {
 		return -1, nil, nil, err
 	}
 	// Validate the applyStrategy.
-	if !reflect.DeepEqual(updateRunStatus.ApplyStrategy, updateRunCopyStatus.ApplyStrategy) {
-		mismatchErr := controller.NewUserError(fmt.Errorf("the applyStrategy in the updateRun is outdated, latest: %v, recorded: %v", updateRunCopyStatus.ApplyStrategy, updateRunStatus.ApplyStrategy))
+	applyStrategy := placement.GetPlacementSpec().Strategy.ApplyStrategy
+	if !reflect.DeepEqual(updateRunStatus.ApplyStrategy, applyStrategy) {
+		mismatchErr := controller.NewUserError(fmt.Errorf("the applyStrategy in the updateRun is outdated, latest: %v, recorded: %v", applyStrategy, updateRunStatus.ApplyStrategy))
 		klog.ErrorS(mismatchErr, "the applyStrategy in the placement has changed", "placement", placementNamespacedName, "updateRun", updateRunRef)
 		return -1, nil, nil, fmt.Errorf("%w: %w", errStagedUpdatedAborted, mismatchErr)
 	}
 
 	// Retrieve the latest policy snapshot.
-	latestPolicySnapshot, clusterCount, err := r.determinePolicySnapshot(ctx, placementNamespacedName, updateRunCopy)
+	latestPolicySnapshot, err := r.validatePolicySnapshot(ctx, placementNamespacedName, updateRun, updateRunCopy)
 	if err != nil {
 		return -1, nil, nil, err
-	}
-	// Make sure the latestPolicySnapshot has not changed.
-	if updateRunStatus.PolicySnapshotIndexUsed != updateRunCopyStatus.PolicySnapshotIndexUsed {
-		mismatchErr := fmt.Errorf("the policy snapshot index used in the updateRun is outdated, latest: %s, recorded: %s", updateRunCopyStatus.PolicySnapshotIndexUsed, updateRunStatus.PolicySnapshotIndexUsed)
-		klog.ErrorS(mismatchErr, "there's a new latest policy snapshot", "placement", placementNamespacedName, "updateRun", updateRunRef)
-		return -1, nil, nil, fmt.Errorf("%w: %s", errStagedUpdatedAborted, mismatchErr.Error())
-	}
-	// Make sure the cluster count in the policy snapshot has not changed.
-	// PickAll policy case will be verified in validateStagesStatus.
-	if clusterCount != -1 && updateRunStatus.PolicyObservedClusterCount != clusterCount {
-		mismatchErr := fmt.Errorf("the cluster count initialized in the updateRun is outdated, latest: %d, recorded: %d", clusterCount, updateRunStatus.PolicyObservedClusterCount)
-		klog.ErrorS(mismatchErr, "the cluster count in the policy snapshot has changed", "placement", placementNamespacedName, "updateRun", updateRunRef)
-		return -1, nil, nil, fmt.Errorf("%w: %s", errStagedUpdatedAborted, mismatchErr.Error())
 	}
 
 	// Collect the clusters by the corresponding placement with the latest policy snapshot.
@@ -89,6 +77,36 @@ func (r *Reconciler) validate(
 	}
 
 	return updatingStageIndex, scheduledBindings, toBeDeletedBindings, nil
+}
+
+// validatePolicySnapshot compares current policy observations with the initialized plan.
+// PickAll membership is checked by live stage recomputation rather than the policy count.
+func (r *Reconciler) validatePolicySnapshot(
+	ctx context.Context,
+	placementNamespacedName types.NamespacedName,
+	updateRun, updateRunCopy placementv1beta1.UpdateRunObj,
+) (placementv1beta1.PolicySnapshotObj, error) {
+	latestPolicySnapshot, clusterCount, err := r.determinePolicySnapshot(ctx, placementNamespacedName, updateRunCopy)
+	if err != nil {
+		return nil, err
+	}
+	updateRunStatus := updateRun.GetUpdateRunStatus()
+	updateRunCopyStatus := updateRunCopy.GetUpdateRunStatus()
+	updateRunRef := klog.KObj(updateRun)
+	// Make sure the latestPolicySnapshot has not changed.
+	if updateRunStatus.PolicySnapshotIndexUsed != updateRunCopyStatus.PolicySnapshotIndexUsed {
+		mismatchErr := fmt.Errorf("the policy snapshot index used in the updateRun is outdated, latest: %s, recorded: %s", updateRunCopyStatus.PolicySnapshotIndexUsed, updateRunStatus.PolicySnapshotIndexUsed)
+		klog.ErrorS(mismatchErr, "there's a new latest policy snapshot", "placement", placementNamespacedName, "updateRun", updateRunRef)
+		return nil, fmt.Errorf("%w: %s", errStagedUpdatedAborted, mismatchErr.Error())
+	}
+	// Make sure the cluster count in the policy snapshot has not changed.
+	// PickAll policy case will be verified in validateStagesStatus.
+	if clusterCount != -1 && updateRunStatus.PolicyObservedClusterCount != clusterCount {
+		mismatchErr := fmt.Errorf("the cluster count initialized in the updateRun is outdated, latest: %d, recorded: %d", clusterCount, updateRunStatus.PolicyObservedClusterCount)
+		klog.ErrorS(mismatchErr, "the cluster count in the policy snapshot has changed", "placement", placementNamespacedName, "updateRun", updateRunRef)
+		return nil, fmt.Errorf("%w: %s", errStagedUpdatedAborted, mismatchErr.Error())
+	}
+	return latestPolicySnapshot, nil
 }
 
 // validateStagesStatus validates both the update and delete stages of the UpdateRun.
@@ -147,23 +165,8 @@ func validateUpdateStagesStatus(existingStageStatus []placementv1beta1.StageUpda
 	}
 	// Make sure the stages in the updateRun are still the same.
 	for curStage := range existingStageStatus {
-		if existingStageStatus[curStage].StageName != newStageStatus[curStage].StageName {
-			mismatchErr := fmt.Errorf("index `%d` stage name in the updateRun has changed, new: %s, existing: %s", curStage, newStageStatus[curStage].StageName, existingStageStatus[curStage].StageName)
-			klog.ErrorS(mismatchErr, "The stage name in the updateRun has changed", "updateRun", klog.KObj(updateRun))
-			return -1, -1, fmt.Errorf("%w: %s", errStagedUpdatedAborted, mismatchErr.Error())
-		}
-		if len(existingStageStatus[curStage].Clusters) != len(newStageStatus[curStage].Clusters) {
-			mismatchErr := fmt.Errorf("the number of clusters in index `%d` stage has changed, new: %d, existing: %d", curStage, len(newStageStatus[curStage].Clusters), len(existingStageStatus[curStage].Clusters))
-			klog.ErrorS(mismatchErr, "The number of clusters in the stage has changed", "updateRun", klog.KObj(updateRun))
-			return -1, -1, fmt.Errorf("%w: %s", errStagedUpdatedAborted, mismatchErr.Error())
-		}
-		// Check that the clusters in the stage are still the same.
-		for j := range existingStageStatus[curStage].Clusters {
-			if existingStageStatus[curStage].Clusters[j].ClusterName != newStageStatus[curStage].Clusters[j].ClusterName {
-				mismatchErr := fmt.Errorf("the `%d` cluster in the `%d` stage has changed, new: %s, existing: %s", j, curStage, newStageStatus[curStage].Clusters[j].ClusterName, existingStageStatus[curStage].Clusters[j].ClusterName)
-				klog.ErrorS(mismatchErr, "The cluster in the stage has changed", "updateRun", klog.KObj(updateRun))
-				return -1, -1, fmt.Errorf("%w: %s", errStagedUpdatedAborted, mismatchErr.Error())
-			}
+		if err := validateStageMembership(curStage, &existingStageStatus[curStage], &newStageStatus[curStage], updateRun); err != nil {
+			return -1, -1, err
 		}
 		// Calculate maxConcurrency for the current stage.
 		maxConcurrency, err := calculateMaxConcurrencyValue(updateRunStatus, curStage)
@@ -176,6 +179,32 @@ func validateUpdateStagesStatus(existingStageStatus []placementv1beta1.StageUpda
 		}
 	}
 	return updatingStageIndex, lastFinishedStageIndex, nil
+}
+
+// validateStageMembership checks stage identity and ordered cluster membership, not execution progress.
+func validateStageMembership(
+	curStage int,
+	existingStage, newStage *placementv1beta1.StageUpdatingStatus,
+	updateRun placementv1beta1.UpdateRunObj,
+) error {
+	if existingStage.StageName != newStage.StageName {
+		mismatchErr := fmt.Errorf("index `%d` stage name in the updateRun has changed, new: %s, existing: %s", curStage, newStage.StageName, existingStage.StageName)
+		klog.ErrorS(mismatchErr, "The stage name in the updateRun has changed", "updateRun", klog.KObj(updateRun))
+		return fmt.Errorf("%w: %s", errStagedUpdatedAborted, mismatchErr.Error())
+	}
+	if len(existingStage.Clusters) != len(newStage.Clusters) {
+		mismatchErr := controller.NewUserError(fmt.Errorf("the number of clusters in index `%d` stage has changed, new: %d, existing: %d", curStage, len(newStage.Clusters), len(existingStage.Clusters)))
+		klog.ErrorS(mismatchErr, "The number of clusters in the stage has changed", "updateRun", klog.KObj(updateRun))
+		return fmt.Errorf("%w: %w", errStagedUpdatedAborted, mismatchErr)
+	}
+	for j := range existingStage.Clusters {
+		if existingStage.Clusters[j].ClusterName != newStage.Clusters[j].ClusterName {
+			mismatchErr := fmt.Errorf("the `%d` cluster in the `%d` stage has changed, new: %s, existing: %s", j, curStage, newStage.Clusters[j].ClusterName, existingStage.Clusters[j].ClusterName)
+			klog.ErrorS(mismatchErr, "The cluster in the stage has changed", "updateRun", klog.KObj(updateRun))
+			return fmt.Errorf("%w: %s", errStagedUpdatedAborted, mismatchErr.Error())
+		}
+	}
+	return nil
 }
 
 // validateClusterUpdatingStatus validates clusters updating status inside a single stage.

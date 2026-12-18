@@ -28,7 +28,8 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
-	clusterinventory "sigs.k8s.io/cluster-inventory-api/apis/v1alpha1"
+	clusterinventoryv1alpha1 "sigs.k8s.io/cluster-inventory-api/apis/v1alpha1"
+	clusterinventoryv1alpha2 "sigs.k8s.io/cluster-inventory-api/apis/v1alpha2"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
@@ -152,7 +153,8 @@ var (
 	}
 
 	clusterInventoryGVKs = []schema.GroupVersionKind{
-		clusterinventory.GroupVersion.WithKind("ClusterProfile"),
+		clusterinventoryv1alpha1.GroupVersion.WithKind("ClusterProfile"),
+		clusterinventoryv1alpha2.GroupVersion.WithKind("ClusterProfile"),
 	}
 
 	evictionGVKs = []schema.GroupVersionKind{
@@ -225,6 +227,8 @@ func SetupControllers(ctx context.Context, wg *sync.WaitGroup, mgr ctrl.Manager,
 	dynamicInformerManager := informer.NewInformerManager(dynamicClient, opts.CtrlMgrOpts.ResyncPeriod.Duration, ctx.Done())
 	validator.ResourceInformer = dynamicInformerManager // webhook needs this to check resource scope
 	validator.RestMapper = mgr.GetRESTMapper()          // webhook needs this to validate GVK of resource selector
+	// webhook needs this to deny placements that select namespaces which cannot be placed
+	validator.ResourceEligibilityChecker = v0ResourceEligibilityChecker
 
 	// Set up  a custom controller to reconcile placement objects
 	resourceSelectorResolver := controller.ResourceSelectorResolver{
@@ -469,6 +473,7 @@ func SetupControllers(ctx context.Context, wg *sync.WaitGroup, mgr ctrl.Manager,
 				InformerManager:          dynamicInformerManager,
 				ResourceSelectorResolver: resourceSelectorResolver,
 				ResourceSnapshotResolver: resourceSnapshotResolver,
+				UpdateRunStuckThreshold:  opts.PlacementMgmtOpts.UpdateRunStuckThreshold,
 			}).SetupWithManagerForClusterStagedUpdateRun(mgr); err != nil {
 				klog.ErrorS(err, "Unable to set up clusterStagedUpdateRun controller")
 				return err
@@ -487,6 +492,7 @@ func SetupControllers(ctx context.Context, wg *sync.WaitGroup, mgr ctrl.Manager,
 					InformerManager:          dynamicInformerManager,
 					ResourceSelectorResolver: resourceSelectorResolver,
 					ResourceSnapshotResolver: resourceSnapshotResolver,
+					UpdateRunStuckThreshold:  opts.PlacementMgmtOpts.UpdateRunStuckThreshold,
 				}).SetupWithManagerForStagedUpdateRun(mgr); err != nil {
 					klog.ErrorS(err, "Unable to set up stagedUpdateRun controller")
 					return err

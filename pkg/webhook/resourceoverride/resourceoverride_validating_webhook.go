@@ -23,6 +23,7 @@ import (
 	"net/http"
 
 	admissionv1 "k8s.io/api/admission/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -42,14 +43,18 @@ var (
 type resourceOverrideValidator struct {
 	// Note: we have to use the uncached client here to avoid getting stale data
 	// since we need to guarantee that a resource cannot be selected by multiple overrides.
-	client  client.Reader
-	decoder webhook.AdmissionDecoder
+	client     client.Reader
+	decoder    webhook.AdmissionDecoder
+	authorizer validator.OverrideAuthorizer
 }
 
 // Add registers the webhook for K8s built-in object types.
 func Add(mgr manager.Manager) error {
 	hookServer := mgr.GetWebhookServer()
-	hookServer.Register(ValidationPath, &webhook.Admission{Handler: &resourceOverrideValidator{mgr.GetAPIReader(), admission.NewDecoder(mgr.GetScheme())}})
+	hookServer.Register(ValidationPath, &webhook.Admission{Handler: &resourceOverrideValidator{
+		client:  mgr.GetAPIReader(),
+		decoder: admission.NewDecoder(mgr.GetScheme()),
+	}})
 	return nil
 }
 
@@ -79,5 +84,26 @@ func (v *resourceOverrideValidator) Handle(ctx context.Context, req admission.Re
 		klog.V(2).ErrorS(err, "ResourceOverride has invalid fields, request is denied", "operation", req.Operation)
 		return admission.Denied(err.Error())
 	}
+
+	if v.authorizer != nil {
+		switch req.Operation {
+		case admissionv1.Create:
+			if resp, allowed := validator.AuthorizationResponse(v.authorizer.Authorize(ctx, req.UserInfo, &ro), "RO", req.UserInfo.Username); !allowed {
+				return resp
+			}
+		case admissionv1.Update:
+			var oldRO placementv1beta1.ResourceOverride
+			if err := v.decoder.DecodeRaw(req.OldObject, &oldRO); err != nil {
+				klog.ErrorS(err, "Failed to decode old resource override object", "userName", req.UserInfo.Username, "groups", req.UserInfo.Groups)
+				return admission.Errored(http.StatusBadRequest, err)
+			}
+			if !apiequality.Semantic.DeepEqual(oldRO.Spec, ro.Spec) {
+				if resp, allowed := validator.AuthorizationResponse(v.authorizer.Authorize(ctx, req.UserInfo, &ro), "RO", req.UserInfo.Username); !allowed {
+					return resp
+				}
+			}
+		}
+	}
+
 	return admission.Allowed("resourceOverride has valid fields")
 }

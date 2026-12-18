@@ -51,6 +51,7 @@ func (r *Reconciler) initialize(
 	if err != nil {
 		return nil, nil, err
 	}
+	updateRun.GetUpdateRunStatus().ApplyStrategy = placement.GetPlacementSpec().Strategy.ApplyStrategy
 	// Record the latest policy snapshot associated with the placement.
 	latestPolicySnapshot, _, err := r.determinePolicySnapshot(ctx, placementNamespacedName, updateRun)
 	if err != nil {
@@ -108,9 +109,6 @@ func (r *Reconciler) validatePlacement(ctx context.Context, updateRun placementv
 		wrongRolloutTypeErr := controller.NewUserError(errors.New("parent placement does not have an external rollout strategy, current strategy: " + string(placementSpec.Strategy.Type)))
 		return nil, types.NamespacedName{}, fmt.Errorf("%w: %s", errValidationFailed, wrongRolloutTypeErr.Error())
 	}
-
-	updateRunStatus := updateRun.GetUpdateRunStatus()
-	updateRunStatus.ApplyStrategy = placementSpec.Strategy.ApplyStrategy
 
 	return placement, placementKey, nil
 }
@@ -180,9 +178,33 @@ func (r *Reconciler) determinePolicySnapshot(
 	return latestPolicySnapshot, clusterCount, nil
 }
 
-// collectScheduledClusters retrieves the schedules clusters from the latest policy snapshot
-// and lists all the bindings according to its SchedulePolicyTrackingLabel.
+// collectScheduledClusters enumerates bindings and records or validates the selected cluster count.
 func (r *Reconciler) collectScheduledClusters(
+	ctx context.Context,
+	placementKey types.NamespacedName,
+	latestPolicySnapshot placementv1beta1.PolicySnapshotObj,
+	updateRun placementv1beta1.UpdateRunObj,
+) ([]placementv1beta1.BindingObj, []placementv1beta1.BindingObj, error) {
+	selectedBindings, toBeDeletedBindings, err := r.collectBindings(ctx, placementKey, latestPolicySnapshot, updateRun)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	updateRunStatus := updateRun.GetUpdateRunStatus()
+	if updateRunStatus.PolicyObservedClusterCount == -1 {
+		// PickAll derives its observed count from the selected bindings.
+		updateRunStatus.PolicyObservedClusterCount = len(selectedBindings)
+	} else if updateRunStatus.PolicyObservedClusterCount != len(selectedBindings) {
+		countErr := controller.NewUnexpectedBehaviorError(fmt.Errorf("the number of selected bindings %d is not equal to the observed cluster count %d", len(selectedBindings), updateRunStatus.PolicyObservedClusterCount))
+		klog.ErrorS(countErr, "Failed to collect bindings", "placement", placementKey, "policySnapshot", klog.KObj(latestPolicySnapshot), "updateRun", klog.KObj(updateRun))
+		return nil, nil, fmt.Errorf("%w: %s", errValidationFailed, countErr.Error())
+	}
+	return selectedBindings, toBeDeletedBindings, nil
+}
+
+// collectBindings partitions current placement bindings without changing the recorded run status.
+// Non-Unscheduled bindings from an older policy remain a retriable scheduling transition.
+func (r *Reconciler) collectBindings(
 	ctx context.Context,
 	placementKey types.NamespacedName,
 	latestPolicySnapshot placementv1beta1.PolicySnapshotObj,
@@ -234,17 +256,6 @@ func (r *Reconciler) collectScheduledClusters(
 		return nil, nil, fmt.Errorf("%w: %s", errValidationFailed, nobindingErr.Error())
 	}
 
-	updateRunStatus := updateRun.GetUpdateRunStatus()
-	if updateRunStatus.PolicyObservedClusterCount == -1 {
-		// For pickAll policy, the observed cluster count is not included in the policy snapshot. We set it to the number of selected bindings.
-		// TODO (wantjian): refactor this part to update PolicyObservedClusterCount in one place.
-		updateRunStatus.PolicyObservedClusterCount = len(selectedBindings)
-	} else if updateRunStatus.PolicyObservedClusterCount != len(selectedBindings) {
-		countErr := controller.NewUnexpectedBehaviorError(fmt.Errorf("the number of selected bindings %d is not equal to the observed cluster count %d", len(selectedBindings), updateRunStatus.PolicyObservedClusterCount))
-		klog.ErrorS(countErr, "Failed to collect bindings", "placement", placementKey, "policySnapshot", policySnapshotRef, "updateRun", updateRunRef)
-		// no more retries here.
-		return nil, nil, fmt.Errorf("%w: %s", errValidationFailed, countErr.Error())
-	}
 	return selectedBindings, toBeDeletedBindings, nil
 }
 
