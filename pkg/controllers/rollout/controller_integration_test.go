@@ -630,7 +630,7 @@ var _ = Describe("Test the rollout Controller", func() {
 		}, timeout, interval).Should(BeTrue(), "rollout controller should roll all the bindings to use the latest resource snapshot")
 	})
 
-	It("Should wait for deleting binding delete before we rollout", func() {
+	It("Should hold back only the clusters with a deleting binding and roll out the rest", func() {
 		// create CRP
 		var targetCluster int32 = 5
 		rolloutCRP = clusterResourcePlacementForTest(testCRPName,
@@ -666,10 +666,12 @@ var _ = Describe("Test the rollout Controller", func() {
 			By(fmt.Sprintf("resource binding %s created", binding.Name))
 		}
 
-		// check that no bindings are rolled out
-		verifyBindingsNotRolledOutConsistently(controller.ConvertCRBArrayToBindingObjs(bindings))
-
-		By("Verified that the rollout is blocked")
+		// check that the bindings on the clusters without a deleting binding are rolled out right away
+		verifyBindingsRolledOut(controller.ConvertCRBArrayToBindingObjs([]*placementv1beta1.ClusterResourceBinding{bindings[1], bindings[3], bindings[4]}), latestSnapshot, timeout)
+		By("Verified that the rollout proceeds on the clusters without a deleting binding")
+		// check that the bindings on the clusters with a deleting binding are not rolled out
+		verifyBindingsNotRolledOutConsistently(controller.ConvertCRBArrayToBindingObjs([]*placementv1beta1.ClusterResourceBinding{bindings[0], bindings[2]}))
+		By("Verified that the rollout is blocked on the clusters with a deleting binding")
 		// now we remove the finalizer of the first deleting binding
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: firstDeleteBinding.GetName()}, firstDeleteBinding)).Should(Succeed())
 		firstDeleteBinding.SetFinalizers([]string{})
@@ -679,10 +681,12 @@ var _ = Describe("Test the rollout Controller", func() {
 		}, timeout, interval).Should(BeTrue(), "the first deleting binding should now be deleted")
 		By("Verified that the first deleting binding is deleted")
 
-		// check that no bindings are rolled out
-		verifyBindingsNotRolledOutConsistently(controller.ConvertCRBArrayToBindingObjs(bindings))
-
-		By("Verified that the rollout is still blocked")
+		// check that the binding on the first cluster is now rolled out
+		// Leave 5 seconds for the controller to requeue the request, as the deletion of a binding does not trigger a reconciliation.
+		verifyBindingsRolledOut(controller.ConvertCRBArrayToBindingObjs([]*placementv1beta1.ClusterResourceBinding{bindings[0]}), latestSnapshot, 5*time.Second+timeout)
+		// check that the binding on the cluster that still has a deleting binding is not rolled out
+		verifyBindingsNotRolledOutConsistently(controller.ConvertCRBArrayToBindingObjs([]*placementv1beta1.ClusterResourceBinding{bindings[2]}))
+		By("Verified that the rollout is still blocked on the cluster with the remaining deleting binding")
 		// now we remove the finalizer of the second deleting binding
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: secondDeleteBinding.GetName()}, secondDeleteBinding)).Should(Succeed())
 		secondDeleteBinding.SetFinalizers([]string{})
@@ -691,11 +695,11 @@ var _ = Describe("Test the rollout Controller", func() {
 			return apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: secondDeleteBinding.GetName()}, secondDeleteBinding))
 		}, timeout, interval).Should(BeTrue(), "the second deleting binding should now be deleted")
 		By("Verified that the second deleting binding is deleted")
-		// Check that the bindings are rolledout.
-		// When there is a binding assigned to a cluster with another deleting bindings, the controller
-		// will wait until the deleting binding is deleted before it rolls out the bindings.
-		// It requeues the bindings every 5 sceconds by checking waitForResourcesToCleanUp func.
-		// Leave 5 seconds for the controller to requeue the bindings and roll them out.
+		// Check that all the bindings are rolled out.
+		// When there is a binding assigned to a cluster with another deleting binding, the controller
+		// holds that binding back until the deleting binding is deleted.
+		// It requeues the request every 5 seconds while a cluster waits (see findClustersWaitingForCleanUp).
+		// Leave 5 seconds for the controller to requeue the request and roll the binding out.
 		verifyBindingsRolledOut(controller.ConvertCRBArrayToBindingObjs(bindings), latestSnapshot, 5*time.Second+timeout)
 		By("Verified that the rollout is finally unblocked")
 	})
@@ -1426,7 +1430,7 @@ var _ = Describe("Test the rollout Controller for ResourcePlacement", func() {
 		}, 3*defaultUnavailablePeriod*time.Second, interval).Should(BeTrue(), "rollout controller should delete all the unselected bindings")
 	})
 
-	It("Should wait for deleting binding delete before we rollout", func() {
+	It("Should hold back only the clusters with a deleting binding and roll out the rest", func() {
 		// create RP
 		var targetCluster int32 = 5
 		rolloutRP = resourcePlacementForTest(testNamespace, testRPName,
@@ -1461,9 +1465,12 @@ var _ = Describe("Test the rollout Controller for ResourcePlacement", func() {
 			Expect(k8sClient.Create(ctx, binding)).Should(Succeed())
 			By(fmt.Sprintf("resource binding %s created", binding.Name))
 		}
-		// check that no bindings are rolled out
-		verifyBindingsNotRolledOutConsistently(controller.ConvertRBArrayToBindingObjs(bindings))
-		By("Verified that the rollout is blocked")
+		// check that the bindings on the clusters without a deleting binding are rolled out right away
+		verifyBindingsRolledOut(controller.ConvertRBArrayToBindingObjs([]*placementv1beta1.ResourceBinding{bindings[1], bindings[3], bindings[4]}), latestSnapshot, timeout)
+		By("Verified that the rollout proceeds on the clusters without a deleting binding")
+		// check that the bindings on the clusters with a deleting binding are not rolled out
+		verifyBindingsNotRolledOutConsistently(controller.ConvertRBArrayToBindingObjs([]*placementv1beta1.ResourceBinding{bindings[0], bindings[2]}))
+		By("Verified that the rollout is blocked on the clusters with a deleting binding")
 		// now we remove the finalizer of the first deleting binding
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: firstDeleteBinding.GetName(), Namespace: firstDeleteBinding.GetNamespace()}, firstDeleteBinding)).Should(Succeed())
 		firstDeleteBinding.SetFinalizers([]string{})
@@ -1472,9 +1479,12 @@ var _ = Describe("Test the rollout Controller for ResourcePlacement", func() {
 			return apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: firstDeleteBinding.GetName(), Namespace: firstDeleteBinding.GetNamespace()}, firstDeleteBinding))
 		}, timeout, interval).Should(BeTrue(), "the first deleting binding should now be deleted")
 		By("Verified that the first deleting binding is deleted")
-		// check that no bindings are rolled out
-		verifyBindingsNotRolledOutConsistently(controller.ConvertRBArrayToBindingObjs(bindings))
-		By("Verified that the rollout is still blocked")
+		// check that the binding on the first cluster is now rolled out
+		// Leave 5 seconds for the controller to requeue the request, as the deletion of a binding does not trigger a reconciliation.
+		verifyBindingsRolledOut(controller.ConvertRBArrayToBindingObjs([]*placementv1beta1.ResourceBinding{bindings[0]}), latestSnapshot, 5*time.Second+timeout)
+		// check that the binding on the cluster that still has a deleting binding is not rolled out
+		verifyBindingsNotRolledOutConsistently(controller.ConvertRBArrayToBindingObjs([]*placementv1beta1.ResourceBinding{bindings[2]}))
+		By("Verified that the rollout is still blocked on the cluster with the remaining deleting binding")
 		// now we remove the finalizer of the second deleting binding
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: secondDeleteBinding.GetName(), Namespace: secondDeleteBinding.GetNamespace()}, secondDeleteBinding)).Should(Succeed())
 		secondDeleteBinding.SetFinalizers([]string{})
@@ -1483,11 +1493,11 @@ var _ = Describe("Test the rollout Controller for ResourcePlacement", func() {
 			return apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: secondDeleteBinding.GetName(), Namespace: secondDeleteBinding.GetNamespace()}, secondDeleteBinding))
 		}, timeout, interval).Should(BeTrue(), "the second deleting binding should now be deleted")
 		By("Verified that the second deleting binding is deleted")
-		// Check that the bindings are rolledout.
-		// When there is a binding assigned to a cluster with another deleting bindings, the controller
-		// will wait until the deleting binding is deleted before it rolls out the bindings.
-		// It requeues the bindings every 5 sceconds by checking waitForResourcesToCleanUp func.
-		// Leave 5 seconds for the controller to requeue the bindings and roll them out.
+		// Check that all the bindings are rolled out.
+		// When there is a binding assigned to a cluster with another deleting binding, the controller
+		// holds that binding back until the deleting binding is deleted.
+		// It requeues the request every 5 seconds while a cluster waits (see findClustersWaitingForCleanUp).
+		// Leave 5 seconds for the controller to requeue the request and roll the binding out.
 		verifyBindingsRolledOut(controller.ConvertRBArrayToBindingObjs(bindings), latestSnapshot, 5*time.Second+timeout)
 		By("Verified that the rollout is finally unblocked")
 	})

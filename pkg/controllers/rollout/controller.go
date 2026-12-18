@@ -29,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/klog/v2"
@@ -134,14 +135,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtim
 	}
 
 	// handle the case that a cluster was unselected by the scheduler and then selected again but the unselected binding is not completely deleted yet
-	wait, err := waitForResourcesToCleanUp(allBindings, placementObj)
+	// The bindings on such clusters are left out of the rollout plan until the deletion finishes; the rollout continues on all the other clusters.
+	clustersWaitingForCleanUp, err := findClustersWaitingForCleanUp(allBindings, placementObj)
 	if err != nil {
 		return runtime.Result{}, err
 	}
-	if wait {
-		// wait for the deletion to finish
-		klog.V(2).InfoS("Found multiple bindings pointing to the same cluster, wait for the deletion to finish", "placement", placementObjRef)
-		return runtime.Result{RequeueAfter: 5 * time.Second}, nil
+	if len(clustersWaitingForCleanUp) > 0 {
+		klog.V(2).InfoS("Found multiple bindings pointing to the same cluster, wait for the deletion to finish on those clusters",
+			"placement", placementObjRef, "clusters", sets.List(clustersWaitingForCleanUp))
 	}
 
 	// find the master resourceSnapshot.
@@ -156,7 +157,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtim
 	if masterResourceSnapshot == nil {
 		klog.V(2).InfoS("No masterResourceSnapshot found for the placement, stop rolling", "placement", placementObjRef)
 		// New masterResourceSnapshot creation should trigger the rollout controller.
-		return runtime.Result{}, nil
+		return requeueForCleanUp(runtime.Result{}, clustersWaitingForCleanUp), nil
 	}
 	klog.V(2).InfoS("Found the masterResourceSnapshot for the placement", "placement", placementObjRef, "masterResourceSnapshot", klog.KObj(masterResourceSnapshot))
 
@@ -172,7 +173,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtim
 
 	// pick the bindings to be updated according to the rollout plan
 	// staleBoundBindings is a list of "Bound" bindings and are not selected in this round because of the rollout strategy.
-	toBeUpdatedBindings, staleBoundBindings, upToDateBoundBindings, needRoll, waitTime, err := r.pickBindingsToRoll(ctx, allBindings, masterResourceSnapshot, placementObj, matchedCRO, matchedRO)
+	toBeUpdatedBindings, staleBoundBindings, upToDateBoundBindings, needRoll, waitTime, err := r.pickBindingsToRoll(ctx, allBindings, masterResourceSnapshot, placementObj, matchedCRO, matchedRO, clustersWaitingForCleanUp)
 	if err != nil {
 		klog.ErrorS(err, "Failed to pick the bindings to roll", "placement", placementObjRef)
 		return runtime.Result{}, err
@@ -183,7 +184,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtim
 		// There is a corner case that rollout controller succeeds to update the binding spec to the latest one,
 		// but fails to update the binding conditions when it reconciled it last time.
 		// Here it will correct the binding status just in case this happens last time.
-		return runtime.Result{}, r.checkAndUpdateStaleBindingsStatus(ctx, allBindings)
+		// The bindings that wait for a clean up have not been rolled out yet, so their status is left alone.
+		return requeueForCleanUp(runtime.Result{}, clustersWaitingForCleanUp),
+			r.checkAndUpdateStaleBindingsStatus(ctx, bindingsNotWaitingForCleanUp(allBindings, clustersWaitingForCleanUp))
 	}
 	klog.V(2).InfoS("Picked the bindings to be updated",
 		"placement", placementObjRef,
@@ -226,7 +229,41 @@ func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtim
 	if waitTime <= 0 {
 		waitTime = time.Second
 	}
-	return runtime.Result{RequeueAfter: waitTime}, r.updateBindings(ctx, toBeUpdatedBindings)
+	return requeueForCleanUp(runtime.Result{RequeueAfter: waitTime}, clustersWaitingForCleanUp), r.updateBindings(ctx, toBeUpdatedBindings)
+}
+
+// requeueForCleanUp makes sure that the request is requeued within cleanUpRequeueInterval when there are clusters
+// that wait for a deleting binding to go away, as the deletion of a binding does not trigger a reconciliation.
+func requeueForCleanUp(result runtime.Result, clustersWaitingForCleanUp sets.Set[string]) runtime.Result {
+	if len(clustersWaitingForCleanUp) == 0 {
+		return result
+	}
+	if result.RequeueAfter <= 0 || result.RequeueAfter > cleanUpRequeueInterval {
+		result.RequeueAfter = cleanUpRequeueInterval
+	}
+	return result
+}
+
+// bindingsNotWaitingForCleanUp returns the given bindings without the ones that are held back until
+// a deleting binding on the same cluster goes away.
+func bindingsNotWaitingForCleanUp(allBindings []placementv1beta1.BindingObj, clustersWaitingForCleanUp sets.Set[string]) []placementv1beta1.BindingObj {
+	if len(clustersWaitingForCleanUp) == 0 {
+		return allBindings
+	}
+	bindings := make([]placementv1beta1.BindingObj, 0, len(allBindings))
+	for _, binding := range allBindings {
+		if isWaitingForCleanUp(binding, clustersWaitingForCleanUp) {
+			continue
+		}
+		bindings = append(bindings, binding)
+	}
+	return bindings
+}
+
+// isWaitingForCleanUp tells if a binding is held back until a deleting binding on the same cluster goes away.
+// The deleting bindings themselves are never held back.
+func isWaitingForCleanUp(binding placementv1beta1.BindingObj, clustersWaitingForCleanUp sets.Set[string]) bool {
+	return binding.GetDeletionTimestamp().IsZero() && clustersWaitingForCleanUp.Has(binding.GetBindingSpec().TargetCluster)
 }
 
 func (r *Reconciler) checkAndUpdateStaleBindingsStatus(ctx context.Context, bindings []placementv1beta1.BindingObj) error {
@@ -254,14 +291,15 @@ func (r *Reconciler) checkAndUpdateStaleBindingsStatus(ctx context.Context, bind
 	return errs.Wait()
 }
 
-// waitForResourcesToCleanUp checks if there are any cluster that has a binding that is both being deleted and another one that needs rollout.
-// We currently just wait for those cluster to be cleanup so that we can have a clean slate to start compute the rollout plan.
-// TODO (rzhang): group all bindings pointing to the same cluster together when we calculate the rollout plan so that we can avoid this.
-func waitForResourcesToCleanUp(allBindings []placementv1beta1.BindingObj, placementObj placementv1beta1.PlacementObj) (bool, error) {
+// findClustersWaitingForCleanUp returns the clusters that have both a binding that is being deleted and another binding
+// that needs rollout. This happens when a cluster is unselected by the scheduler and then selected again before the
+// unselected binding is completely deleted. The rollout plan leaves the bindings on those clusters out until the deletion
+// finishes, so that each of those clusters starts from a clean slate, while the rollout continues on the other clusters.
+func findClustersWaitingForCleanUp(allBindings []placementv1beta1.BindingObj, placementObj placementv1beta1.PlacementObj) (sets.Set[string], error) {
 	placementObjRef := klog.KObj(placementObj)
 	deletingBinding := make(map[string]bool)
 	bindingMap := make(map[string]placementv1beta1.BindingObj)
-	// separate deleting bindings from the rest of the bindings
+	// group the bindings by their target cluster, and separate deleting bindings from the rest of the bindings
 	for _, binding := range allBindings {
 		bindingSpec := binding.GetBindingSpec()
 		bindingKRef := klog.KObj(binding)
@@ -272,39 +310,43 @@ func waitForResourcesToCleanUp(allBindings []placementv1beta1.BindingObj, placem
 			if _, exist := bindingMap[bindingSpec.TargetCluster]; !exist {
 				bindingMap[bindingSpec.TargetCluster] = binding
 			} else {
-				return false, controller.NewUnexpectedBehaviorError(fmt.Errorf("the same cluster `%s` has bindings `%s/%s` and `%s/%s` pointing to it",
+				return nil, controller.NewUnexpectedBehaviorError(fmt.Errorf("the same cluster `%s` has bindings `%s/%s` and `%s/%s` pointing to it",
 					bindingSpec.TargetCluster, bindingMap[bindingSpec.TargetCluster].GetNamespace(), bindingMap[bindingSpec.TargetCluster].GetName(),
 					binding.GetNamespace(), binding.GetName()))
 			}
 		}
 	}
+	clustersWaitingForCleanUp := sets.New[string]()
 	// check if there are any cluster that has a binding that is both being deleted and scheduled
 	for cluster, binding := range bindingMap {
 		// check if there is a deleting binding on the same cluster
-		if deletingBinding[cluster] {
-			klog.V(2).InfoS("Find a binding assigned to a cluster with another deleting binding", "placement", placementObjRef, "binding", klog.KObj(binding))
-			bindingSpec := binding.GetBindingSpec()
-			if bindingSpec.State == placementv1beta1.BindingStateBound {
-				// the rollout controller won't move a binding from scheduled state to bound if there is a deleting binding on the same cluster.
-				return false, controller.NewUnexpectedBehaviorError(fmt.Errorf(
-					"find a cluster `%s` that has a bound binding `%s/%s` and a deleting binding point to it", bindingSpec.TargetCluster, binding.GetNamespace(), binding.GetName()))
-			}
-			if bindingSpec.State == placementv1beta1.BindingStateUnscheduled {
-				// this is a very rare case that the resource was in the middle of being removed from a member cluster after it is unselected.
-				// then the cluster get selected and unselected in two scheduling before the member agent is able to clean up all the resources.
-				if binding.GetAnnotations()[placementv1beta1.PreviousBindingStateAnnotation] == string(placementv1beta1.BindingStateBound) {
-					// its previous state can not be bound as rollout won't roll a binding with a deleting binding pointing to the same cluster.
-					return false, controller.NewUnexpectedBehaviorError(fmt.Errorf(
-						"find a cluster `%s` that has a unscheduled binding `%s/%s` with previous state is `bound` and a deleting binding point to it", bindingSpec.TargetCluster, binding.GetNamespace(), binding.GetName()))
-				}
-				return true, nil
-			}
-			// there is a scheduled binding on the same cluster, we need to wait for the deletion to finish
-			return true, nil
+		if !deletingBinding[cluster] {
+			continue
 		}
+		klog.V(2).InfoS("Find a binding assigned to a cluster with another deleting binding", "placement", placementObjRef, "binding", klog.KObj(binding))
+		bindingSpec := binding.GetBindingSpec()
+		if bindingSpec.State == placementv1beta1.BindingStateBound {
+			// the rollout controller won't move a binding from scheduled state to bound if there is a deleting binding on the same cluster.
+			return nil, controller.NewUnexpectedBehaviorError(fmt.Errorf(
+				"find a cluster `%s` that has a bound binding `%s/%s` and a deleting binding point to it", bindingSpec.TargetCluster, binding.GetNamespace(), binding.GetName()))
+		}
+		// this is a very rare case that the resource was in the middle of being removed from a member cluster after it is unselected.
+		// then the cluster get selected and unselected in two scheduling before the member agent is able to clean up all the resources.
+		if bindingSpec.State == placementv1beta1.BindingStateUnscheduled &&
+			binding.GetAnnotations()[placementv1beta1.PreviousBindingStateAnnotation] == string(placementv1beta1.BindingStateBound) {
+			// its previous state can not be bound as rollout won't roll a binding with a deleting binding pointing to the same cluster.
+			return nil, controller.NewUnexpectedBehaviorError(fmt.Errorf(
+				"find a cluster `%s` that has a unscheduled binding `%s/%s` with previous state is `bound` and a deleting binding point to it", bindingSpec.TargetCluster, binding.GetNamespace(), binding.GetName()))
+		}
+		// there is a scheduled or an unscheduled binding on the same cluster, it needs to wait for the deletion to finish
+		clustersWaitingForCleanUp.Insert(cluster)
 	}
-	return false, nil
+	return clustersWaitingForCleanUp, nil
 }
+
+// cleanUpRequeueInterval is how often the rollout controller checks whether a deleting binding has gone away
+// on a cluster that waits for a clean up.
+const cleanUpRequeueInterval = 5 * time.Second
 
 // toBeUpdatedBinding is the stale binding which will be updated by the rollout controller based on the rollout strategy.
 // If the binding is selected, it will be updated to the desired state.
@@ -348,6 +390,7 @@ func (r *Reconciler) pickBindingsToRoll(
 	placementObj placementv1beta1.PlacementObj,
 	matchedCROs []*placementv1beta1.ClusterResourceOverrideSnapshot,
 	matchedROs []*placementv1beta1.ResourceOverrideSnapshot,
+	clustersWaitingForCleanUp sets.Set[string],
 ) ([]toBeUpdatedBinding, []toBeUpdatedBinding, []toBeUpdatedBinding, bool, time.Duration, error) {
 	// Those are the bindings that are chosen by the scheduler to be applied to selected clusters.
 	// They include the bindings that are already applied to the clusters and the bindings that are newly selected by the scheduler.
@@ -413,7 +456,10 @@ func (r *Reconciler) pickBindingsToRoll(
 					minWaitTime = waitTime
 				}
 			}
-			if binding.GetDeletionTimestamp().IsZero() {
+			if isWaitingForCleanUp(binding, clustersWaitingForCleanUp) {
+				// another binding on the same cluster is being deleted; this one is removed once that deletion finishes.
+				klog.V(2).InfoS("Found an unscheduled binding that waits for a deleting binding on the same cluster", "placement", placementKObj, "binding", bindingKObj)
+			} else if binding.GetDeletionTimestamp().IsZero() {
 				// it's not been deleted yet, so it is a removal candidate
 				klog.V(2).InfoS("Found a not yet deleted unscheduled binding", "placement", placementKObj, "binding", bindingKObj)
 				// The desired binding is nil for the removeCandidates.
@@ -425,6 +471,12 @@ func (r *Reconciler) pickBindingsToRoll(
 		case placementv1beta1.BindingStateScheduled:
 			// the scheduler has picked a cluster for this binding
 			schedulerTargetedBinds = append(schedulerTargetedBinds, binding)
+			if isWaitingForCleanUp(binding, clustersWaitingForCleanUp) {
+				// another binding on the same cluster is being deleted; this one is bound once that deletion finishes.
+				// It still counts towards the target number.
+				klog.V(2).InfoS("Found a scheduled binding that waits for a deleting binding on the same cluster", "placement", placementKObj, "binding", bindingKObj)
+				continue
+			}
 			// this binding has not been bound yet, so it is an update candidate
 			// PickFromResourceMatchedOverridesForTargetCluster always returns the ordered list of the overrides.
 			cro, ro, err := overrider.PickFromResourceMatchedOverridesForTargetCluster(ctx, r.Client, bindingSpec.TargetCluster, matchedCROs, matchedROs)
