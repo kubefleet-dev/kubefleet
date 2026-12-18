@@ -177,7 +177,7 @@ func TestSelectedResourceAuthorizationThroughRoutes(t *testing.T) {
 	}
 	reader := fake.NewClientBuilder().WithScheme(scheme).Build()
 	sar := &toggleSARClient{}
-	reviewer, err := authorization.NewReviewer(sar, mapper, authorization.DefaultMaxConcurrentReviews)
+	reviewer, err := authorization.NewReviewer(sar, mapper, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
