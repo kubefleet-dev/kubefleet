@@ -257,6 +257,12 @@ watch -n 10 -d 'kubectl get membercluster -o custom-columns=Name:metadata.name,N
 
 ### Schedule workloads with the properties
 
+When hub guard rails are enabled, `MemberCluster` and `InternalMemberCluster` status updates
+must use valid Kubernetes quantities for property values. The built-in inventory properties
+are validated against their own formats instead: `k8s.io/k8s-version` must be a Kubernetes
+version, `k8s.io/cluster-entrypoint` an absolute URL, and `k8s.io/cluster-certificate-authority-data`
+PEM or base64 encoded data. These text properties should not be used in numeric scheduling rules.
+
 The exposed properties not only give additional insights about your clusters but can also be used for scheduling purposes. Fleet comes with an API, `ClusterResourcePlacement`, which allows you to place resources on the most appropriate clusters with the help of cluster affinity terms and topology spread constraints.
 
 For example, if you would like to place an application in the cluster with the cheapest CPU cost, the configuration below can be helpful:
