@@ -43,6 +43,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
+	"github.com/google/go-cmp/cmp"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/cmd/hubagent/options"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/authorization"
@@ -109,8 +110,9 @@ func TestSelectedResourceRoutes(t *testing.T) {
 }
 
 type toggleSARClient struct {
-	allowed bool
-	reviews int
+	allowed            bool
+	reviews            int
+	resourceAttributes []authorizationv1.ResourceAttributes
 }
 
 func (c *toggleSARClient) Create(_ context.Context, obj client.Object, _ ...client.CreateOption) error {
@@ -118,7 +120,11 @@ func (c *toggleSARClient) Create(_ context.Context, obj client.Object, _ ...clie
 	if !ok {
 		return fmt.Errorf("object type = %T, want *authorizationv1.SubjectAccessReview", obj)
 	}
+	if review.Spec.ResourceAttributes == nil {
+		return fmt.Errorf("SubjectAccessReview has no resource attributes")
+	}
 	c.reviews++
+	c.resourceAttributes = append(c.resourceAttributes, *review.Spec.ResourceAttributes)
 	review.Status = authorizationv1.SubjectAccessReviewStatus{Allowed: c.allowed, Denied: !c.allowed}
 	return nil
 }
@@ -208,27 +214,46 @@ func TestSelectedResourceAuthorizationThroughRoutes(t *testing.T) {
 	}
 
 	tests := []struct {
-		name      string
-		path      string
-		operation admissionv1.Operation
-		object    runtime.Object
-		oldObject runtime.Object
+		name                   string
+		path                   string
+		operation              admissionv1.Operation
+		object                 runtime.Object
+		oldObject              runtime.Object
+		wantResourceAttributes []authorizationv1.ResourceAttributes
 	}{
 		{name: "CRP create", path: clusterresourceplacement.ValidationPath, operation: admissionv1.Create, object: crp("reader")},
 		{name: "CRP spec-changing update", path: clusterresourceplacement.ValidationPath, operation: admissionv1.Update, object: crp("writer"), oldObject: crp("reader")},
-		{name: "RP switches ConfigMaps", path: resourceplacement.ValidationPath, operation: admissionv1.Update, object: rp("new-config"), oldObject: rp("old-config")},
+		{
+			name:      "RP switches ConfigMaps",
+			path:      resourceplacement.ValidationPath,
+			operation: admissionv1.Update,
+			object:    rp("new-config"),
+			oldObject: rp("old-config"),
+			wantResourceAttributes: []authorizationv1.ResourceAttributes{{
+				Namespace: namespace,
+				Verb:      "get",
+				Version:   corev1.SchemeGroupVersion.Version,
+				Resource:  "configmaps",
+				Name:      "new-config",
+			}},
+		},
 		{name: "CRO create", path: clusterresourceoverride.ValidationPath, operation: admissionv1.Create, object: cro("reader", "prod")},
 		{name: "CRO spec-changing update", path: clusterresourceoverride.ValidationPath, operation: admissionv1.Update, object: cro("reader", "test"), oldObject: cro("reader", "prod")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, allowed := range []bool{false, true} {
-				sar.allowed, sar.reviews = allowed, 0
+				sar.allowed, sar.reviews, sar.resourceAttributes = allowed, 0, nil
 				if got := admit(t, mgr, tt.path, tt.operation, tt.object, tt.oldObject); got != allowed {
 					t.Errorf("admission with selected-resource access %t: allowed = %t, want %t", allowed, got, allowed)
 				}
 				if sar.reviews == 0 {
 					t.Errorf("admission with selected-resource access %t made no SubjectAccessReviews, want at least one", allowed)
+				}
+				if tt.wantResourceAttributes != nil {
+					if diff := cmp.Diff(tt.wantResourceAttributes, sar.resourceAttributes); diff != "" {
+						t.Errorf("SubjectAccessReview resource attributes mismatch (-want +got):\n%s", diff)
+					}
 				}
 			}
 		})
