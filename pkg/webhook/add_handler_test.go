@@ -31,6 +31,7 @@ import (
 	admv1 "k8s.io/api/admissionregistration/v1"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -128,8 +129,10 @@ func (i staticInventory) GetNameSpaceScopedResources() []schema.GroupVersionReso
 
 func TestSelectedResourceAuthorizationThroughRoutes(t *testing.T) {
 	const roleGroup, roleVersion, roleKind = "rbac.authorization.k8s.io", "v1", "ClusterRole"
+	const namespace = "app"
 	mapper := meta.NewDefaultRESTMapper(nil)
 	mapper.Add(rbacv1.SchemeGroupVersion.WithKind(roleKind), meta.RESTScopeRoot)
+	mapper.Add(corev1.SchemeGroupVersion.WithKind("ConfigMap"), meta.RESTScopeNamespace)
 	oldMapper, oldInformer := validator.RestMapper, validator.ResourceInformer
 	validator.RestMapper = mapper
 	validator.ResourceInformer = &testinformer.FakeManager{
@@ -176,6 +179,15 @@ func TestSelectedResourceAuthorizationThroughRoutes(t *testing.T) {
 			}},
 		}
 	}
+	rp := func(configMap string) *placementv1beta1.ResourcePlacement {
+		return &placementv1beta1.ResourcePlacement{
+			TypeMeta:   metav1.TypeMeta{APIVersion: placementv1beta1.GroupVersion.String(), Kind: placementv1beta1.ResourcePlacementKind},
+			ObjectMeta: metav1.ObjectMeta{Name: "rp", Namespace: namespace},
+			Spec: placementv1beta1.PlacementSpec{ResourceSelectors: []placementv1beta1.ResourceSelectorTerm{
+				{Version: corev1.SchemeGroupVersion.Version, Kind: "ConfigMap", Name: configMap},
+			}},
+		}
+	}
 	cro := func(role, value string) *placementv1beta1.ClusterResourceOverride {
 		return &placementv1beta1.ClusterResourceOverride{
 			TypeMeta:   metav1.TypeMeta{APIVersion: placementv1beta1.GroupVersion.String(), Kind: placementv1beta1.ClusterResourceOverrideKind},
@@ -204,6 +216,7 @@ func TestSelectedResourceAuthorizationThroughRoutes(t *testing.T) {
 	}{
 		{name: "CRP create", path: clusterresourceplacement.ValidationPath, operation: admissionv1.Create, object: crp("reader")},
 		{name: "CRP spec-changing update", path: clusterresourceplacement.ValidationPath, operation: admissionv1.Update, object: crp("writer"), oldObject: crp("reader")},
+		{name: "RP switches ConfigMaps", path: resourceplacement.ValidationPath, operation: admissionv1.Update, object: rp("new-config"), oldObject: rp("old-config")},
 		{name: "CRO create", path: clusterresourceoverride.ValidationPath, operation: admissionv1.Create, object: cro("reader", "prod")},
 		{name: "CRO spec-changing update", path: clusterresourceoverride.ValidationPath, operation: admissionv1.Update, object: cro("reader", "test"), oldObject: cro("reader", "prod")},
 	}
