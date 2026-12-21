@@ -60,6 +60,16 @@ func TestBuildFleetValidatingWebhooks(t *testing.T) {
 				serviceURL:           "test-url",
 				clientConnectionType: &url,
 			},
+			wantLength: 9,
+		},
+		"enable selected-resource authorization": {
+			config: Config{
+				serviceNamespace:                    "test-namespace",
+				servicePort:                         8080,
+				serviceURL:                          "test-url",
+				clientConnectionType:                &url,
+				enableSelectedResourceAuthorization: true,
+			},
 			wantLength: 10,
 		},
 		"enable workload": {
@@ -70,7 +80,7 @@ func TestBuildFleetValidatingWebhooks(t *testing.T) {
 				clientConnectionType: &url,
 				enableWorkload:       true,
 			},
-			wantLength: 8,
+			wantLength: 7,
 		},
 		"enable PDBs": {
 			config: Config{
@@ -80,7 +90,7 @@ func TestBuildFleetValidatingWebhooks(t *testing.T) {
 				clientConnectionType: &url,
 				enablePDBs:           true,
 			},
-			wantLength: 9,
+			wantLength: 8,
 		},
 	}
 
@@ -219,7 +229,7 @@ func TestNewWebhookConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("POD_NAMESPACE", "test-namespace")
 
-			got, err := NewWebhookConfig(tt.mgr, tt.webhookServiceName, tt.port, tt.clientConnectionType, tt.certDir, tt.enableGuardRail, tt.denyModifyMemberClusterLabels, tt.enableWorkload, tt.enablePDBs, tt.useCertManager, "fleet-webhook-server-cert", nil, false)
+			got, err := NewWebhookConfig(tt.mgr, tt.webhookServiceName, tt.port, tt.clientConnectionType, tt.certDir, tt.enableGuardRail, tt.denyModifyMemberClusterLabels, tt.enableWorkload, tt.enablePDBs, tt.useCertManager, "fleet-webhook-server-cert", nil, false, false)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("NewWebhookConfig() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -263,6 +273,7 @@ func TestNewWebhookConfig_SelfSignedCertError(t *testing.T) {
 		"fleet-webhook-server-cert", // webhookCertName
 		nil,                         // whiteListedUsers
 		false,                       // networkingAgentsEnabled
+		false,                       // enableSelectedResourceAuthorization
 	)
 
 	if err == nil {
