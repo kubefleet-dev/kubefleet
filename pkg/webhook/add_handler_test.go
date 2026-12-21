@@ -70,7 +70,7 @@ func TestSelectedResourceRoutes(t *testing.T) {
 		FakeManager: testmanager.FakeManager{Client: fake.NewClientBuilder().Build()},
 		server:      webhook.NewServer(webhook.Options{}),
 	}
-	config := &Config{clientConnectionType: new(options.Service), enableSelectedResourceAuthorization: true}
+	config := &Config{clientConnectionType: new(options.Service)}
 	if err := AddToManager(mgr, config, &authorization.PlacementAuthorizer{}, &authorization.OverrideAuthorizer{}); err != nil {
 		t.Fatal(err)
 	}

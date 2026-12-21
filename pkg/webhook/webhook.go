@@ -188,9 +188,6 @@ type Config struct {
 	whiteListedUsers []string
 	// networkingAgentsEnabled indicates whether networking agents are enabled
 	networkingAgentsEnabled bool
-	// enableSelectedResourceAuthorization registers the ResourcePlacement admission rule,
-	// which exists only to authorize selected resources.
-	enableSelectedResourceAuthorization bool
 }
 
 func NewWebhookConfig(
@@ -207,7 +204,6 @@ func NewWebhookConfig(
 	webhookCertName string,
 	whiteListedUsers []string,
 	networkingAgentsEnabled bool,
-	enableSelectedResourceAuthorization bool,
 ) (*Config, error) {
 	// We assume the Pod namespace should be passed to env through downward API in the Pod spec.
 	namespace := os.Getenv("POD_NAMESPACE")
@@ -215,21 +211,20 @@ func NewWebhookConfig(
 		return nil, errors.New("fail to obtain Pod namespace from POD_NAMESPACE")
 	}
 	w := Config{
-		mgr:                                 mgr,
-		servicePort:                         port,
-		serviceNamespace:                    namespace,
-		serviceName:                         webhookServiceName,
-		serviceURL:                          fmt.Sprintf("https://%s.%s.svc.cluster.local:%d", webhookServiceName, namespace, port),
-		clientConnectionType:                clientConnectionType,
-		enableGuardRail:                     enableGuardRail,
-		denyModifyMemberClusterLabels:       denyModifyMemberClusterLabels,
-		enableWorkload:                      enableWorkload,
-		enablePDBs:                          enablePDBs,
-		useCertManager:                      useCertManager,
-		webhookCertName:                     webhookCertName,
-		whiteListedUsers:                    whiteListedUsers,
-		networkingAgentsEnabled:             networkingAgentsEnabled,
-		enableSelectedResourceAuthorization: enableSelectedResourceAuthorization,
+		mgr:                           mgr,
+		servicePort:                   port,
+		serviceNamespace:              namespace,
+		serviceName:                   webhookServiceName,
+		serviceURL:                    fmt.Sprintf("https://%s.%s.svc.cluster.local:%d", webhookServiceName, namespace, port),
+		clientConnectionType:          clientConnectionType,
+		enableGuardRail:               enableGuardRail,
+		denyModifyMemberClusterLabels: denyModifyMemberClusterLabels,
+		enableWorkload:                enableWorkload,
+		enablePDBs:                    enablePDBs,
+		useCertManager:                useCertManager,
+		webhookCertName:               webhookCertName,
+		whiteListedUsers:              whiteListedUsers,
+		networkingAgentsEnabled:       networkingAgentsEnabled,
 	}
 
 	if useCertManager {
@@ -271,8 +266,7 @@ func NewWebhookConfigFromOptions(mgr manager.Manager, opts *options.Options, web
 		opts.WebhookAndAdmissionPolicyOpts.UseCertManager,
 		FleetWebhookCertName,
 		whiteListedUsers,
-		opts.ClusterMgmtOpts.NetworkingAgentsEnabled,
-		opts.WebhookAndAdmissionPolicyOpts.EnableSelectedResourceAuthorization)
+		opts.ClusterMgmtOpts.NetworkingAgentsEnabled)
 }
 
 func (w *Config) Start(ctx context.Context) error {
@@ -551,10 +545,8 @@ func (w *Config) buildFleetValidatingWebhooks() []admv1.ValidatingWebhook {
 		TimeoutSeconds: longWebhookTimeout,
 	})
 
-	// ResourcePlacement had no admission webhook before selected-resource authorization,
-	// so register it only when that authorization is enabled to keep existing behavior otherwise.
-	if w.enableSelectedResourceAuthorization {
-		webHooks = append(webHooks, admv1.ValidatingWebhook{
+	webHooks = append(webHooks,
+		admv1.ValidatingWebhook{
 			Name:                    "fleet.resourceplacementv1beta1.validating",
 			ClientConfig:            w.createClientConfig(resourceplacement.ValidationPath),
 			FailurePolicy:           &failFailurePolicy,
@@ -565,10 +557,7 @@ func (w *Config) buildFleetValidatingWebhooks() []admv1.ValidatingWebhook {
 				Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{placementv1beta1.GroupVersion.Version}, []string{placementv1beta1.ResourcePlacementResource}, &namespacedScope),
 			}},
 			TimeoutSeconds: longWebhookTimeout,
-		})
-	}
-
-	webHooks = append(webHooks,
+		},
 		admv1.ValidatingWebhook{
 			Name:                    "fleet.membercluster.validating",
 			ClientConfig:            w.createClientConfig(membercluster.ValidationPath),
