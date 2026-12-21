@@ -34,6 +34,7 @@ package v1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -119,5 +120,8 @@ type AppliedWorkList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(&AppliedWork{}, &AppliedWorkList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion, &AppliedWork{}, &AppliedWorkList{})
+		return nil
+	})
 }

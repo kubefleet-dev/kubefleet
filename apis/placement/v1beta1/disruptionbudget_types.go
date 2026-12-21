@@ -18,6 +18,7 @@ package v1beta1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
@@ -116,7 +117,10 @@ type ClusterResourcePlacementDisruptionBudgetList struct {
 }
 
 func init() {
-	SchemeBuilder.Register(
-		&ClusterResourcePlacementDisruptionBudget{},
-		&ClusterResourcePlacementDisruptionBudgetList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&ClusterResourcePlacementDisruptionBudget{}, &ClusterResourcePlacementDisruptionBudgetList{},
+		)
+		return nil
+	})
 }

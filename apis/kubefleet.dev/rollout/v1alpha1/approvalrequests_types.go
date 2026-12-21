@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 const (
@@ -131,6 +132,11 @@ type ClusterApprovalRequestList struct {
 
 // Set up the API types with the scheme builder.
 func init() {
-	SchemeBuilder.Register(&ApprovalRequest{}, &ApprovalRequestList{})
-	SchemeBuilder.Register(&ClusterApprovalRequest{}, &ClusterApprovalRequestList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&ApprovalRequest{}, &ApprovalRequestList{},
+			&ClusterApprovalRequest{}, &ClusterApprovalRequestList{},
+		)
+		return nil
+	})
 }

@@ -19,6 +19,7 @@ package v1beta1
 import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/kubefleet-dev/kubefleet/apis"
@@ -336,5 +337,11 @@ func (c *SchedulingPolicySnapshotList) GetPolicySnapshotObjs() []PolicySnapshotO
 }
 
 func init() {
-	SchemeBuilder.Register(&ClusterSchedulingPolicySnapshot{}, &ClusterSchedulingPolicySnapshotList{}, &SchedulingPolicySnapshot{}, &SchedulingPolicySnapshotList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&ClusterSchedulingPolicySnapshot{}, &ClusterSchedulingPolicySnapshotList{},
+			&SchedulingPolicySnapshot{}, &SchedulingPolicySnapshotList{},
+		)
+		return nil
+	})
 }

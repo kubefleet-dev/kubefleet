@@ -116,5 +116,8 @@ func (m *ClusterResourceSnapshot) GetCondition(conditionType string) *metav1.Con
 }
 
 func init() {
-	SchemeBuilder.Register(&ClusterResourceSnapshot{}, &ClusterResourceSnapshotList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion, &ClusterResourceSnapshot{}, &ClusterResourceSnapshotList{})
+		return nil
+	})
 }

@@ -310,6 +310,11 @@ func (c *ResourceSnapshotList) GetResourceSnapshotObjs() []ResourceSnapshotObj {
 }
 
 func init() {
-	SchemeBuilder.Register(&ClusterResourceSnapshot{}, &ClusterResourceSnapshotList{})
-	SchemeBuilder.Register(&ResourceSnapshot{}, &ResourceSnapshotList{})
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(GroupVersion,
+			&ClusterResourceSnapshot{}, &ClusterResourceSnapshotList{},
+			&ResourceSnapshot{}, &ResourceSnapshotList{},
+		)
+		return nil
+	})
 }
