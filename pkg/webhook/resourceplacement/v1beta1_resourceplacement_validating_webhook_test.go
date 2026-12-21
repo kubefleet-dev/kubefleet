@@ -277,7 +277,7 @@ func TestHandle(t *testing.T) {
 			resourceValidator: resourcePlacementValidator{
 				decoder: decoder,
 			},
-			wantResponse: admission.Denied(fmt.Sprintf(validator.DenyUpdateOldInvalidFmt, "RP", errString)),
+			wantResponse: admission.Denied(fmt.Sprintf(validator.DenyCreateUpdateInvalidFmt, "RP", errString)),
 		},
 		"deny RP update - valid old RP, invalid new RP, spec updated": {
 			req: admission.Request{

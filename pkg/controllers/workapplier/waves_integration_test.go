@@ -931,8 +931,9 @@ var _ = Describe("parallel processing with waves", func() {
 				},
 				Spec: autoscalingv1.HorizontalPodAutoscalerSpec{
 					ScaleTargetRef: autoscalingv1.CrossVersionObjectReference{
-						Kind: "Deployment",
-						Name: "dummy",
+						APIVersion: "apps/v1",
+						Kind:       "Deployment",
+						Name:       "dummy",
 					},
 					MaxReplicas: 10,
 					MinReplicas: new(int32(1)),

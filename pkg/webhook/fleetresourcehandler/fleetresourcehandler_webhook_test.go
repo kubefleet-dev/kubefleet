@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/crossplane/crossplane-runtime/v2/pkg/test"
@@ -19,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	"github.com/kubefleet-dev/kubefleet/pkg/propertyprovider"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/validation"
 )
@@ -549,6 +551,109 @@ func TestHandleMemberCluster(t *testing.T) {
 			gotResult := testCase.resourceValidator.handleMemberCluster(testCase.req)
 			assert.Equal(t, testCase.wantResponse, gotResult, utils.TestCaseMsg, testName)
 		})
+	}
+}
+
+func TestHandleClusterPropertyStatusUpdate(t *testing.T) {
+	v := &fleetResourceValidator{
+		decoder:          admission.NewDecoder(runtime.NewScheme()),
+		whiteListedUsers: []string{"status-writer"},
+	}
+	validProperties := map[string]string{
+		propertyprovider.NodeCountProperty:                   "3",
+		"example.com/capacity":                               "16Gi",
+		propertyprovider.K8sVersionProperty:                  "v1.33.0",
+		propertyprovider.ClusterEntryPointProperty:           "https://api.example.com:6443",
+		propertyprovider.ClusterCertificateAuthorityProperty: "-----BEGIN CERTIFICATE-----\ndGVzdA==\n-----END CERTIFICATE-----\n",
+	}
+	testCases := []struct {
+		name        string
+		property    string
+		value       string
+		wantAllowed bool
+		wantMessage string
+	}{
+		{
+			name:        "all property values valid",
+			wantAllowed: true,
+		},
+		{
+			name:        "base64 certificate authority data",
+			property:    propertyprovider.ClusterCertificateAuthorityProperty,
+			value:       "dGVzdC1jYQ==",
+			wantAllowed: true,
+		},
+		{
+			name:        "non-quantity node count",
+			property:    propertyprovider.NodeCountProperty,
+			value:       "INVALID",
+			wantMessage: `status.properties["kubernetes-fleet.io/node-count"].value "INVALID" is not a valid Kubernetes quantity`,
+		},
+		{
+			name:        "empty quantity",
+			property:    "example.com/capacity",
+			value:       "",
+			wantMessage: `status.properties["example.com/capacity"].value "" is not a valid Kubernetes quantity`,
+		},
+		{
+			name:        "invalid Kubernetes version",
+			property:    propertyprovider.K8sVersionProperty,
+			value:       "INVALID",
+			wantMessage: `status.properties["k8s.io/k8s-version"].value "INVALID" is not a valid Kubernetes version`,
+		},
+		{
+			name:        "invalid cluster entrypoint",
+			property:    propertyprovider.ClusterEntryPointProperty,
+			value:       "INVALID",
+			wantMessage: `status.properties["k8s.io/cluster-entrypoint"].value "INVALID" is not a valid absolute URL`,
+		},
+		{
+			name:        "invalid certificate authority data",
+			property:    propertyprovider.ClusterCertificateAuthorityProperty,
+			value:       "INVALID!",
+			wantMessage: `status.properties["k8s.io/cluster-certificate-authority-data"].value "INVALID!" is not valid PEM or base64 encoded certificate authority data`,
+		},
+	}
+	for _, kind := range []metav1.GroupVersionKind{
+		{Group: utils.MCMetaGVK.Group, Version: utils.MCMetaGVK.Version, Kind: utils.MCMetaGVK.Kind},
+		{Group: utils.IMCMetaGVK.Group, Version: utils.IMCMetaGVK.Version, Kind: utils.IMCMetaGVK.Kind},
+	} {
+		for _, tc := range testCases {
+			t.Run(kind.Kind+"/"+tc.name, func(t *testing.T) {
+				properties := map[string]map[string]string{}
+				for name, value := range validProperties {
+					properties[name] = map[string]string{"value": value}
+				}
+				if tc.property != "" {
+					properties[tc.property] = map[string]string{"value": tc.value}
+				}
+				obj, err := json.Marshal(map[string]any{"status": map[string]any{"properties": properties}})
+				if err != nil {
+					t.Fatalf("json.Marshal() = %v, want no error", err)
+				}
+				req := admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+					Kind:        kind,
+					RequestKind: &kind,
+					Name:        mcName,
+					Operation:   admissionv1.Update,
+					SubResource: "status",
+					UserInfo:    authenticationv1.UserInfo{Username: "status-writer"},
+					OldObject:   runtime.RawExtension{Raw: []byte(`{}`)},
+					Object:      runtime.RawExtension{Raw: obj},
+				}}
+				if kind.Kind == utils.IMCMetaGVK.Kind {
+					req.Namespace = "fleet-member-" + mcName
+				}
+
+				got := v.Handle(context.Background(), req)
+				if got.Allowed != tc.wantAllowed {
+					t.Fatalf("Handle(%s status %s=%q) = %+v, want Allowed=%t", kind.Kind, tc.property, tc.value, got.Result, tc.wantAllowed)
+				}
+				if !tc.wantAllowed && (got.Result == nil || !strings.Contains(got.Result.Message, tc.wantMessage)) {
+					t.Fatalf("Handle(%s status %s=%q) = %+v, want denial containing %q", kind.Kind, tc.property, tc.value, got.Result, tc.wantMessage)
+				}
+			})
+		}
 	}
 }
 
