@@ -991,48 +991,58 @@ func TestProcessOneSelectedResource(t *testing.T) {
 
 	tests := []struct {
 		name                                string
+		binding                             fleetv1beta1.BindingObj
 		selectedResource                    *fleetv1beta1.ResourceContent
 		resourceOverrideSnapshotHash        string
 		clusterResourceOverrideSnapshotHash string
 		wantNewWorkLen                      int
 		wantSimpleManifestsLen              int
-		wantErr                             bool
+		wantErr                             error
 	}{
 		{
 			name:                                "process ResourceEnvelope",
+			binding:                             resourceBinding,
 			selectedResource:                    resourceEnvelopeContent,
 			resourceOverrideSnapshotHash:        "resource-hash",
 			clusterResourceOverrideSnapshotHash: "cluster-resource-hash",
 			wantNewWorkLen:                      1, // Should create a new work
 			wantSimpleManifestsLen:              0, // Should not add to simple manifests
-			wantErr:                             false,
+		},
+		{
+			name: "reject ResourceEnvelope outside the binding namespace",
+			binding: &fleetv1beta1.ResourceBinding{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-binding", Namespace: "tenant", Labels: resourceBinding.Labels},
+				Spec:       resourceBinding.Spec,
+			},
+			selectedResource: resourceEnvelopeContent,
+			wantErr:          controller.ErrUserError,
 		},
 		{
 			name:                                "process ClusterResourceEnvelope",
+			binding:                             resourceBinding,
 			selectedResource:                    clusterResourceEnvelopeContent,
 			resourceOverrideSnapshotHash:        "resource-hash",
 			clusterResourceOverrideSnapshotHash: "cluster-resource-hash",
 			wantNewWorkLen:                      1, // Should create a new work
 			wantSimpleManifestsLen:              0, // Should not add to simple manifests
-			wantErr:                             false,
 		},
 		{
 			name:                                "process ConfigMap envelope that we no longer support",
+			binding:                             resourceBinding,
 			selectedResource:                    configMapEnvelopeContent,
 			resourceOverrideSnapshotHash:        "resource-hash",
 			clusterResourceOverrideSnapshotHash: "cluster-resource-hash",
 			wantNewWorkLen:                      0, // Should create a new work
 			wantSimpleManifestsLen:              1, // Should not add to simple manifests
-			wantErr:                             false,
 		},
 		{
 			name:                                "process regular resource",
+			binding:                             resourceBinding,
 			selectedResource:                    regularResourceContent,
 			resourceOverrideSnapshotHash:        "resource-hash",
 			clusterResourceOverrideSnapshotHash: "cluster-resource-hash",
 			wantNewWorkLen:                      0, // Should NOT create a new work
 			wantSimpleManifestsLen:              1, // Should add to simple manifests
-			wantErr:                             false,
 		},
 	}
 
@@ -1059,7 +1069,7 @@ func TestProcessOneSelectedResource(t *testing.T) {
 				ctx,
 				tt.selectedResource,
 				&overrideContext{cluster: &clusterv1beta1.MemberCluster{}},
-				resourceBinding,
+				tt.binding,
 				snapshot,
 				testWorkNamePrefix,
 				tt.resourceOverrideSnapshotHash,
@@ -1069,9 +1079,8 @@ func TestProcessOneSelectedResource(t *testing.T) {
 				simpleManifests,
 			)
 
-			if (err != nil) != tt.wantErr {
-				t.Errorf("processOneSelectedResource() error = %v, wantErr %v", err, tt.wantErr)
-				return
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("processOneSelectedResource() error = %v, want %v", err, tt.wantErr)
 			}
 			if overrideFailed {
 				t.Errorf("processOneSelectedResource() overrideFailed = true, want false")
@@ -1086,7 +1095,7 @@ func TestProcessOneSelectedResource(t *testing.T) {
 			}
 
 			// Check active work got populated
-			if tt.wantNewWorkLen > 0 && len(activeWork) != tt.wantNewWorkLen {
+			if len(activeWork) != tt.wantNewWorkLen {
 				t.Errorf("processOneSelectedResource() populated %d active works, want %d", len(activeWork), tt.wantNewWorkLen)
 			}
 		})
