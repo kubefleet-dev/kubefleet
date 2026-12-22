@@ -5390,12 +5390,27 @@ var _ = Describe("Test Work Generator Controller for ResourcePlacement", func() 
 
 		Context("Test ResourceBinding with single resource snapshot lifecycle", func() {
 			var masterSnapshot *placementv1beta1.ResourceSnapshot
+			var namespacedManifests [][]byte
 
 			BeforeEach(func() {
+				namespacedManifests = make([][]byte, 0, 2)
+				for _, raw := range [][]byte{testConfigMap, testPdb} {
+					var obj unstructured.Unstructured
+					Expect(obj.UnmarshalJSON(raw)).Should(Succeed())
+					obj.SetNamespace(testRPNamespace)
+					namespacedRaw, err := obj.MarshalJSON()
+					Expect(err).ShouldNot(HaveOccurred())
+					namespacedManifests = append(namespacedManifests, namespacedRaw)
+				}
 				masterSnapshot = generateResourceSnapshot(1, 1, 0, [][]byte{
-					testConfigMap, testPdb,
+					namespacedManifests[0], namespacedManifests[1],
 				})
 				Expect(k8sClient.Create(ctx, masterSnapshot)).Should(Succeed())
+				var storedSnapshot placementv1beta1.ResourceSnapshot
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(masterSnapshot), &storedSnapshot)).Should(Succeed())
+				for i := range namespacedManifests {
+					namespacedManifests[i] = storedSnapshot.Spec.SelectedResources[i].Raw
+				}
 				By(fmt.Sprintf("master resource snapshot %s created", masterSnapshot.Name))
 
 				spec := placementv1beta1.ResourceBindingSpec{
@@ -5450,8 +5465,8 @@ var _ = Describe("Test Work Generator Controller for ResourcePlacement", func() 
 					Spec: placementv1beta1.WorkSpec{
 						Workload: placementv1beta1.WorkloadTemplate{
 							Manifests: []placementv1beta1.Manifest{
-								{RawExtension: runtime.RawExtension{Raw: testConfigMap}},
-								{RawExtension: runtime.RawExtension{Raw: testPdb}},
+								{RawExtension: runtime.RawExtension{Raw: namespacedManifests[0]}},
+								{RawExtension: runtime.RawExtension{Raw: namespacedManifests[1]}},
 							},
 						},
 					},
