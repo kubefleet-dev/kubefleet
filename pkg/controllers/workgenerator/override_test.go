@@ -2438,6 +2438,24 @@ func TestApplyJSONPatchOverride(t *testing.T) {
 			},
 		},
 		{
+			name: "reject override of deployment namespace",
+			deployment: appsv1.Deployment{
+				TypeMeta: deploymentType,
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "deployment-name",
+					Namespace: "deployment-namespace",
+				},
+			},
+			overrides: []placementv1beta1.JSONPatchOverride{
+				{
+					Operator: placementv1beta1.JSONPatchOverrideOpReplace,
+					Path:     "/metadata/namespace",
+					Value:    apiextensionsv1.JSON{Raw: []byte(`"other-namespace"`)},
+				},
+			},
+			wantErr: true,
+		},
+		{
 			name: "reset the labels using add operation",
 			deployment: appsv1.Deployment{
 				TypeMeta: deploymentType,
