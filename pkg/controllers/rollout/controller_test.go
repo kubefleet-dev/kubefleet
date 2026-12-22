@@ -92,6 +92,34 @@ func serviceScheme(t *testing.T) *runtime.Scheme {
 	return scheme
 }
 
+func TestReconcileReservedNamespace(t *testing.T) {
+	ctx := context.Background()
+	placement := &placementv1beta1.ResourcePlacement{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-placement", Namespace: "fleet-system"},
+	}
+	binding := &placementv1beta1.ResourceBinding{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-binding",
+			Namespace: placement.Namespace,
+			Labels:    map[string]string{placementv1beta1.PlacementTrackingLabel: placement.Name},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(serviceScheme(t)).WithObjects(placement, binding).Build()
+	r := &Reconciler{Client: c, UncachedReader: c}
+	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(placement)}
+	if result, err := r.Reconcile(ctx, req); err != nil || result != (reconcile.Result{}) {
+		t.Fatalf("Reconcile(%v) = (%v, %v), want no requeue or error", req, result, err)
+	}
+	key := client.ObjectKeyFromObject(binding)
+	var got placementv1beta1.ResourceBinding
+	if err := c.Get(ctx, key, &got); err != nil {
+		t.Fatalf("Get(%v) = %v, want the binding to remain untouched", key, err)
+	}
+	if diff := cmp.Diff(binding, &got, cmpopts.IgnoreFields(metav1.ObjectMeta{}, "ResourceVersion")); diff != "" {
+		t.Errorf("Binding changed during reconcile (-want +got):\n%s", diff)
+	}
+}
+
 func TestHandleResourceSnapshot(t *testing.T) {
 	tests := map[string]struct {
 		snapshot        client.Object

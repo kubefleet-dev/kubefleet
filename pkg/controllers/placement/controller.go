@@ -42,6 +42,7 @@ import (
 	fleetv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	hubmetrics "github.com/kubefleet-dev/kubefleet/pkg/metrics/hub"
 	"github.com/kubefleet-dev/kubefleet/pkg/scheduler/queue"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/annotations"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/condition"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller"
@@ -100,6 +101,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, key controller.QueueKey) (ct
 		return ctrl.Result{}, controller.NewAPIServerError(true, err)
 	}
 
+	if utils.IsReservedNamespace(placementObj.GetNamespace()) {
+		klog.InfoS("Ignoring placement in a reserved namespace", "placement", klog.KObj(placementObj))
+		return ctrl.Result{}, nil
+	}
 	if placementObj.GetDeletionTimestamp() != nil {
 		return r.handleDelete(ctx, placementObj)
 	}

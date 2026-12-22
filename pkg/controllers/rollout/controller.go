@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 	bindingutils "github.com/kubefleet-dev/kubefleet/pkg/utils/binding"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/condition"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller"
@@ -64,6 +65,10 @@ type Reconciler struct {
 func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtime.Result, error) {
 	startTime := time.Now()
 	placementKey := req.NamespacedName
+	if utils.IsReservedNamespace(placementKey.Namespace) {
+		klog.InfoS("Ignoring rollout in a reserved namespace", "placement", placementKey)
+		return runtime.Result{}, nil
+	}
 	klog.V(2).InfoS("Start to rollout the bindings", "placementKey", placementKey)
 
 	// add latency log

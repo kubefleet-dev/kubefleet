@@ -37,6 +37,7 @@ import (
 	hubmetrics "github.com/kubefleet-dev/kubefleet/pkg/metrics/hub"
 	"github.com/kubefleet-dev/kubefleet/pkg/scheduler/framework"
 	"github.com/kubefleet-dev/kubefleet/pkg/scheduler/queue"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller"
 )
 
@@ -155,6 +156,12 @@ func (s *Scheduler) scheduleOnce(ctx context.Context, worker int) {
 
 		// Requeue for later processing.
 		s.queue.AddRateLimited(placementKey)
+		return
+	}
+
+	if utils.IsReservedNamespace(placement.GetNamespace()) {
+		klog.InfoS("Ignoring scheduling in a reserved namespace", "placement", placementKey)
+		s.queue.Forget(placementKey)
 		return
 	}
 

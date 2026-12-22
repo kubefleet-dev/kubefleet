@@ -32,12 +32,14 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	fleetv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	hubmetrics "github.com/kubefleet-dev/kubefleet/pkg/metrics/hub"
+	"github.com/kubefleet-dev/kubefleet/pkg/scheduler/queue"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller"
 )
 
@@ -64,6 +66,38 @@ func TestMain(m *testing.M) {
 	}
 
 	os.Exit(m.Run())
+}
+
+func TestScheduleOnceReservedNamespace(t *testing.T) {
+	ctx := context.Background()
+	now := metav1.NewTime(time.Now().Truncate(time.Second))
+	placement := &fleetv1beta1.ResourcePlacement{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "test-placement",
+			Namespace:         "fleet-system",
+			DeletionTimestamp: &now,
+			Finalizers:        []string{fleetv1beta1.SchedulerCleanupFinalizer},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(placement).Build()
+	rateLimiter := workqueue.DefaultTypedControllerRateLimiter[any]()
+	q := queue.NewSimplePlacementSchedulingQueue(t.Name(), rateLimiter)
+	t.Cleanup(q.Close)
+	key := controller.GetObjectKeyFromObj(placement)
+	rateLimiter.When(key) // Simulate retry history without scheduling a delayed retry.
+	q.Add(key)
+	s := &Scheduler{queue: q, client: c, uncachedReader: c}
+	s.scheduleOnce(ctx, 0)
+	if got := rateLimiter.NumRequeues(key); got != 0 {
+		t.Errorf("NumRequeues(%v) = %d after scheduling, want 0", key, got)
+	}
+	var got fleetv1beta1.ResourcePlacement
+	if err := c.Get(ctx, client.ObjectKeyFromObject(placement), &got); err != nil {
+		t.Fatalf("Get(%v) = %v, want the placement to remain untouched", key, err)
+	}
+	if diff := cmp.Diff(placement, &got, ignoreObjectMetaResourceVersionField); diff != "" {
+		t.Errorf("Placement changed during scheduling (-want +got):\n%s", diff)
+	}
 }
 
 // TestAddSchedulerCleanUpFinalizer tests the addSchedulerCleanUpFinalizer method with PlacementObj interface.
