@@ -934,13 +934,13 @@ func TestValidateJSONPatchOverridePath(t *testing.T) {
 	}
 	for testName, tt := range tests {
 		t.Run(testName, func(t *testing.T) {
-			got := validateJSONPatchOverridePath(tt.path)
+			got := ValidateJSONPatchOverridePath(tt.path)
 			if gotErr, wantErr := got != nil, tt.wantErrMsg != nil; gotErr != wantErr {
-				t.Fatalf("validateJSONPatchOverridePath() = %v, want %v", got, tt.wantErrMsg)
+				t.Fatalf("ValidateJSONPatchOverridePath() = %v, want %v", got, tt.wantErrMsg)
 			}
 
 			if got != nil && !strings.Contains(got.Error(), tt.wantErrMsg.Error()) {
-				t.Errorf("validateJSONPatchOverridePath() = %v, want %v", got, tt.wantErrMsg)
+				t.Errorf("ValidateJSONPatchOverridePath() = %v, want %v", got, tt.wantErrMsg)
 			}
 		})
 	}

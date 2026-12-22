@@ -33,6 +33,7 @@ import (
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/overrider"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils/validator"
 )
 
 // fetchClusterResourceOverrideSnapshots returns the binding's CRO snapshots keyed by the
@@ -239,6 +240,9 @@ func applyJSONPatchOverride(resourceContent *placementv1beta1.ResourceContent, c
 	// Go through the JSON patch overrides to replace the built-in variables before json.Marshal,
 	// as the patch values may contain built-in variables that cannot be marshaled directly.
 	for i := range overrides {
+		if err := validator.ValidateJSONPatchOverridePath(overrides[i].Path); err != nil {
+			return fmt.Errorf("invalid JSON patch override path %q: %w", overrides[i].Path, err)
+		}
 		// Process the JSON string to replace variables
 		jsonStr := string(overrides[i].Value.Raw)
 		// Replace the built-in ${MEMBER-CLUSTER-NAME} variable with the actual cluster name

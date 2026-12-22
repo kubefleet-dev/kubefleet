@@ -136,7 +136,7 @@ func validateJSONPatchOverride(jsonPatchOverrides []placementv1beta1.JSONPatchOv
 
 	allErr := make([]error, 0)
 	for _, patch := range jsonPatchOverrides {
-		if err := validateJSONPatchOverridePath(patch.Path); err != nil {
+		if err := ValidateJSONPatchOverridePath(patch.Path); err != nil {
 			allErr = append(allErr, fmt.Errorf("invalid JSONPatchOverride %s: %w", patch, err))
 		}
 
@@ -147,7 +147,8 @@ func validateJSONPatchOverride(jsonPatchOverrides []placementv1beta1.JSONPatchOv
 	return apierrors.NewAggregate(allErr)
 }
 
-func validateJSONPatchOverridePath(path string) error {
+// ValidateJSONPatchOverridePath checks whether an override is allowed to patch the given path.
+func ValidateJSONPatchOverridePath(path string) error {
 	if path == "" {
 		return fmt.Errorf("path cannot be empty")
 	}
