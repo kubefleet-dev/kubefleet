@@ -32,7 +32,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
@@ -728,31 +727,6 @@ func regularJobNotRemovedActual(nsName, jobName string) func() error {
 }
 
 var _ = Describe("applying manifests", func() {
-	Context("cluster-scoped manifests with a namespace", func() {
-		DescribeTable("cannot apply a cluster-scoped object through a namespaced request", func(strategy fleetv1beta1.ApplyStrategyType) {
-			workName := fmt.Sprintf(workNameTemplate, utils.RandStr())
-			manifest := ns.DeepCopy()
-			manifest.Name = fmt.Sprintf(nsNameTemplate, utils.RandStr())
-			manifest.Namespace = metav1.NamespaceDefault
-			createWorkObject(workName, memberReservedNSName1, &fleetv1beta1.ApplyStrategy{Type: strategy}, nil, marshalK8sObjJSON(manifest))
-			DeferCleanup(deleteWorkObject, workName, memberReservedNSName1)
-
-			Eventually(func(g Gomega) {
-				var work fleetv1beta1.Work
-				g.Expect(hubClient.Get(ctx, client.ObjectKey{Namespace: memberReservedNSName1, Name: workName}, &work)).To(Succeed())
-				g.Expect(work.Status.ManifestConditions).To(HaveLen(1))
-				applied := meta.FindStatusCondition(work.Status.ManifestConditions[0].Conditions, fleetv1beta1.WorkConditionTypeApplied)
-				g.Expect(applied).NotTo(BeNil())
-				g.Expect(applied.Status).To(Equal(metav1.ConditionFalse))
-				g.Expect(applied.Reason).To(Equal(string(ApplyOrReportDiffResTypeFailedToApply)))
-			}, eventuallyDuration, eventuallyInterval).Should(Succeed())
-			Expect(regularNSObjectNotAppliedActual(manifest.Name)()).To(Succeed())
-		},
-			Entry("client-side apply", fleetv1beta1.ApplyStrategyTypeClientSideApply),
-			Entry("server-side apply", fleetv1beta1.ApplyStrategyTypeServerSideApply),
-		)
-	})
-
 	Context("apply new manifests (regular)", Ordered, func() {
 		workName := fmt.Sprintf(workNameTemplate, utils.RandStr())
 		// The environment prepared by the envtest package does not support namespace

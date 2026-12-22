@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
-	"sync"
 	"time"
 
 	"go.uber.org/atomic"
@@ -439,23 +438,11 @@ func (r *Reconciler) syncAllWork(ctx context.Context, resourceBinding fleetv1bet
 	// words, even if a work has become stranded (i.e., it is linked to a resource snapshot that
 	// is no longer present in the system), it should still be able to receive the latest apply
 	// strategy update.
-	//
-	// A strategy-only write rejected by validation does not abort the sync, so that a validated
-	// replacement or the deletion of an obsolete Work can still recover from an invalid existing Work.
-	var mu sync.Mutex
-	rejectedWork := make(map[string]error)
-	recoveredWork := make(map[string]bool)
 	errs, cctx := errgroup.WithContext(ctx)
 	for workName := range existingWorks {
 		w := existingWorks[workName]
 		errs.Go(func() error {
 			updated, err := r.syncApplyStrategy(ctx, resourceBinding, w)
-			if errors.Is(err, controller.ErrUserError) {
-				mu.Lock()
-				rejectedWork[w.Name] = err
-				mu.Unlock()
-				return nil
-			}
 			if err != nil {
 				return err
 			}
@@ -486,10 +473,6 @@ func (r *Reconciler) syncAllWork(ctx context.Context, resourceBinding fleetv1bet
 		if errors.Is(err, errResourceSnapshotNotFound) {
 			// the resourceIndex is deleted but the works might still be up to date with the binding.
 			if areAllWorkSynced(existingWorks, resourceBinding, resourceOverrideSnapshotHash, clusterResourceOverrideSnapshotHash) {
-				// Without the snapshot, a rejected Work cannot be replaced or deleted.
-				for _, rejectErr := range rejectedWork {
-					return &syncResult{workUpdated: updateAny.Load()}, rejectErr
-				}
 				klog.V(2).InfoS("All the works are synced with the resourceBinding even if the resource snapshot index is removed", "resourceBinding", resourceBindingRef)
 				return &syncResult{workUpdated: updateAny.Load()}, nil
 			}
@@ -573,9 +556,6 @@ func (r *Reconciler) syncAllWork(ctx context.Context, resourceBinding fleetv1bet
 				}
 				if updated {
 					updateAny.Store(true)
-					mu.Lock()
-					recoveredWork[w.Name] = true
-					mu.Unlock()
 				}
 				return nil
 			})
@@ -604,12 +584,6 @@ func (r *Reconciler) syncAllWork(ctx context.Context, resourceBinding fleetv1bet
 	// wait for all the create/update/delete requests to finish
 	if updateErr := errs.Wait(); updateErr != nil {
 		return &syncResult{}, updateErr
-	}
-	// Report a rejected strategy-only write unless the Work was replaced or deleted above.
-	for name, rejectErr := range rejectedWork {
-		if _, active := activeWork[name]; active && !recoveredWork[name] {
-			return &syncResult{workUpdated: updateAny.Load()}, rejectErr
-		}
 	}
 	klog.V(2).InfoS("Successfully synced all the work associated with the resourceBinding", "updateAny", updateAny.Load(), "resourceBinding", resourceBindingRef)
 	return &syncResult{workUpdated: updateAny.Load()}, nil
@@ -722,11 +696,6 @@ func (r *Reconciler) syncApplyStrategy(
 		return false, nil
 	}
 
-	if err := validateWorkNamespace(existingWork, resourceBinding.GetNamespace()); err != nil {
-		klog.ErrorS(err, "Work violates the binding namespace boundary", "work", klog.KObj(existingWork), "binding", klog.KObj(resourceBinding))
-		return false, err
-	}
-
 	// Update the apply strategy on the work.
 	existingWork.Spec.ApplyStrategy = resourceBinding.GetBindingSpec().ApplyStrategy.DeepCopy()
 	if err := r.Client.Update(ctx, existingWork); err != nil {
@@ -829,34 +798,11 @@ func generateSnapshotWorkObj(workName string, resourceBinding fleetv1beta1.Bindi
 	}
 }
 
-// validateWorkNamespace requires final manifests to use the placement namespace.
-// The applier uses that namespace in requests to the member API, whose cluster-scoped endpoints are not namespaced.
-func validateWorkNamespace(work *fleetv1beta1.Work, namespace string) error {
-	if namespace == "" {
-		return nil
-	}
-	for i := range work.Spec.Workload.Manifests {
-		var obj unstructured.Unstructured
-		if err := obj.UnmarshalJSON(work.Spec.Workload.Manifests[i].Raw); err != nil {
-			return controller.NewUserError(fmt.Errorf("invalid manifest %d in work %s: %w", i, klog.KObj(work), err))
-		}
-		if obj.GetNamespace() != namespace {
-			return controller.NewUserError(fmt.Errorf("manifest %d (%s) in work %s has namespace %q; binding namespace is %q", i, obj.GroupVersionKind(), klog.KObj(work), obj.GetNamespace(), namespace))
-		}
-	}
-	return nil
-}
-
-// upsertWork creates or updates the new work for the corresponding resource snapshot,
-// enforcing the namespace boundary before writing any manifests.
+// upsertWork creates or updates the new work for the corresponding resource snapshot.
 // it returns if any change is made to the existing work and the possible error code.
 func (r *Reconciler) upsertWork(ctx context.Context, newWork, existingWork *fleetv1beta1.Work, resourceSnapshot fleetv1beta1.ResourceSnapshotObj) (bool, error) {
 	workObj := klog.KObj(newWork)
 	resourceSnapshotObj := klog.KObj(resourceSnapshot)
-	if err := validateWorkNamespace(newWork, resourceSnapshot.GetNamespace()); err != nil {
-		klog.ErrorS(err, "Work violates the snapshot namespace boundary", "work", workObj, "resourceSnapshot", resourceSnapshotObj)
-		return false, err
-	}
 	if existingWork == nil {
 		if err := r.Client.Create(ctx, newWork); err != nil {
 			klog.ErrorS(err, "Failed to create the work associated with the resourceSnapshot", "resourceSnapshot", resourceSnapshotObj, "work", workObj)

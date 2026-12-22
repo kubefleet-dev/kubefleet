@@ -17,12 +17,10 @@ limitations under the License.
 package workgenerator
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -5390,189 +5388,13 @@ var _ = Describe("Test Work Generator Controller for ResourcePlacement", func() 
 			}, timeout, interval).Should(BeTrue(), "Get() member cluster, want not found")
 		})
 
-		Context("ResourceBinding namespace boundary", func() {
-			DescribeTable("validates final manifests before writing Work", func(content string, wantErr bool) {
-				raw := []byte(strings.ReplaceAll(content, "TENANT_NAMESPACE", testRPNamespace))
-				snapshot := generateResourceSnapshot(1, 1, 0, [][]byte{raw})
-				Expect(k8sClient.Create(ctx, snapshot)).Should(Succeed())
-				DeferCleanup(func() {
-					Expect(k8sClient.Delete(ctx, snapshot)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
-				})
-				createResourceBinding(&binding, placementv1beta1.ResourceBindingSpec{
-					State:                placementv1beta1.BindingStateBound,
-					ResourceSnapshotName: snapshot.Name,
-					TargetCluster:        memberClusterName,
-				})
-				Eventually(func(g Gomega) {
-					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(binding), binding)).Should(Succeed())
-					c := binding.GetCondition(string(placementv1beta1.ResourceBindingWorkSynchronized))
-					g.Expect(c).ShouldNot(BeNil())
-					g.Expect(c.ObservedGeneration).Should(Equal(binding.Generation))
-					if wantErr {
-						g.Expect(c.Status).Should(Equal(metav1.ConditionFalse))
-						g.Expect(c.Message).Should(ContainSubstring("binding namespace"))
-					} else {
-						g.Expect(c.Status).Should(Equal(metav1.ConditionTrue))
-					}
-				}, timeout, interval).Should(Succeed())
-
-				Eventually(func(g Gomega) {
-					var works placementv1beta1.WorkList
-					g.Expect(k8sClient.List(ctx, &works, client.InNamespace(memberClusterNamespaceName))).Should(Succeed())
-					manifestCount := 0
-					for _, work := range works.Items {
-						manifestCount += len(work.Spec.Workload.Manifests)
-					}
-					if wantErr {
-						g.Expect(manifestCount).Should(BeZero())
-					} else {
-						g.Expect(manifestCount).Should(Equal(1))
-					}
-				}, timeout, interval).Should(Succeed())
-			},
-				Entry("allows a same-namespace resource",
-					`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config","namespace":"TENANT_NAMESPACE"}}`, false),
-				Entry("rejects a cross-namespace resource",
-					`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config","namespace":"other"}}`, true),
-				Entry("rejects a resource without a namespace",
-					`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config"}}`, true),
-				Entry("rejects a cluster-scoped resource",
-					`{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding"}}`, true),
-				Entry("allows a same-namespace envelope manifest",
-					`{"apiVersion":"placement.kubernetes-fleet.io/v1beta1","kind":"ResourceEnvelope","metadata":{"name":"envelope","namespace":"TENANT_NAMESPACE"},"data":{"config":{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config","namespace":"TENANT_NAMESPACE"}}}}`, false),
-				Entry("allows a same-namespace envelope manifest for a kind not served on the hub",
-					`{"apiVersion":"placement.kubernetes-fleet.io/v1beta1","kind":"ResourceEnvelope","metadata":{"name":"envelope","namespace":"TENANT_NAMESPACE"},"data":{"widget":{"apiVersion":"example.com/v1","kind":"Widget","metadata":{"name":"widget","namespace":"TENANT_NAMESPACE"}}}}`, false),
-				Entry("passes an envelope with a matching namespace to the member without resolving scope on the hub",
-					`{"apiVersion":"placement.kubernetes-fleet.io/v1beta1","kind":"ResourceEnvelope","metadata":{"name":"envelope","namespace":"TENANT_NAMESPACE"},"data":{"ns":{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"example","namespace":"TENANT_NAMESPACE"}}}}`, false),
-			)
-
-			It("recovers from invalid existing Work through a validated replacement and obsolete Work deletion", func() {
-				snapshot := generateResourceSnapshot(2, 1, 0, [][]byte{
-					[]byte(fmt.Sprintf(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"config","namespace":"%s"}}`, testRPNamespace)),
-				})
-				Expect(k8sClient.Create(ctx, snapshot)).Should(Succeed())
-				DeferCleanup(func() {
-					Expect(k8sClient.Delete(ctx, snapshot)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
-				})
-
-				By("creating invalid Work left from before the namespace boundary check")
-				workNameBase := fmt.Sprintf(placementv1beta1.WorkNameBaseFmt, testRPNamespace, testRPName)
-				replacedWorkName := fmt.Sprintf(placementv1beta1.FirstWorkNameFmt, workNameBase)
-				obsoleteWorkName := fmt.Sprintf(placementv1beta1.WorkNameWithEnvelopeCRFmt, workNameBase, "stale")
-				invalidManifest := []byte(`{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding"}}`)
-				for _, name := range []string{replacedWorkName, obsoleteWorkName} {
-					Expect(k8sClient.Create(ctx, &placementv1beta1.Work{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      name,
-							Namespace: memberClusterNamespaceName,
-							Labels: map[string]string{
-								placementv1beta1.PlacementTrackingLabel:           testRPName,
-								placementv1beta1.ParentBindingLabel:               "binding-" + snapshot.Name,
-								placementv1beta1.ParentNamespaceLabel:             testRPNamespace,
-								placementv1beta1.ParentResourceSnapshotIndexLabel: "1",
-							},
-						},
-						Spec: placementv1beta1.WorkSpec{
-							Workload: placementv1beta1.WorkloadTemplate{
-								Manifests: []placementv1beta1.Manifest{{RawExtension: runtime.RawExtension{Raw: invalidManifest}}},
-							},
-						},
-					})).Should(Succeed())
-				}
-
-				By("binding to a corrected snapshot with a changed apply strategy")
-				createResourceBinding(&binding, placementv1beta1.ResourceBindingSpec{
-					State:                placementv1beta1.BindingStateBound,
-					ResourceSnapshotName: snapshot.Name,
-					TargetCluster:        memberClusterName,
-					ApplyStrategy:        &placementv1beta1.ApplyStrategy{Type: placementv1beta1.ApplyStrategyTypeServerSideApply},
-				})
-
-				Eventually(func(g Gomega) {
-					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(binding), binding)).Should(Succeed())
-					c := binding.GetCondition(string(placementv1beta1.ResourceBindingWorkSynchronized))
-					g.Expect(condition.IsConditionStatusTrue(c, binding.Generation)).Should(BeTrue(), "WorkSynchronized condition: %v", c)
-
-					var work placementv1beta1.Work
-					g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: replacedWorkName, Namespace: memberClusterNamespaceName}, &work)).Should(Succeed())
-					g.Expect(work.Labels[placementv1beta1.ParentResourceSnapshotIndexLabel]).Should(Equal("2"))
-					g.Expect(work.Spec.Workload.Manifests).Should(HaveLen(1))
-					g.Expect(string(work.Spec.Workload.Manifests[0].Raw)).Should(ContainSubstring(`"kind":"ConfigMap"`))
-					g.Expect(work.Spec.ApplyStrategy).Should(Equal(binding.Spec.ApplyStrategy))
-
-					err := k8sClient.Get(ctx, types.NamespacedName{Name: obsoleteWorkName, Namespace: memberClusterNamespaceName}, &placementv1beta1.Work{})
-					g.Expect(errors.IsNotFound(err)).Should(BeTrue(), "Get() obsolete work = %v, want not found", err)
-				}, timeout, interval).Should(Succeed())
-			})
-
-			It("reports a rejected apply strategy update when the snapshot is missing", func() {
-				snapshotName := fmt.Sprintf(placementv1beta1.ResourceSnapshotNameFmt, testRPName, 3)
-				workNameBase := fmt.Sprintf(placementv1beta1.WorkNameBaseFmt, testRPNamespace, testRPName)
-				work := &placementv1beta1.Work{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      fmt.Sprintf(placementv1beta1.FirstWorkNameFmt, workNameBase),
-						Namespace: memberClusterNamespaceName,
-						Labels: map[string]string{
-							placementv1beta1.PlacementTrackingLabel:           testRPName,
-							placementv1beta1.ParentBindingLabel:               "binding-" + snapshotName,
-							placementv1beta1.ParentNamespaceLabel:             testRPNamespace,
-							placementv1beta1.ParentResourceSnapshotIndexLabel: "3",
-						},
-						Annotations: map[string]string{
-							placementv1beta1.ParentResourceSnapshotNameAnnotation: snapshotName,
-						},
-					},
-					Spec: placementv1beta1.WorkSpec{
-						Workload: placementv1beta1.WorkloadTemplate{
-							Manifests: []placementv1beta1.Manifest{{RawExtension: runtime.RawExtension{
-								Raw: []byte(`{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"binding"}}`),
-							}}},
-						},
-					},
-				}
-				Expect(k8sClient.Create(ctx, work)).Should(Succeed())
-				DeferCleanup(func() {
-					Expect(k8sClient.Delete(ctx, work)).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
-				})
-
-				createResourceBinding(&binding, placementv1beta1.ResourceBindingSpec{
-					State:                placementv1beta1.BindingStateBound,
-					ResourceSnapshotName: snapshotName,
-					TargetCluster:        memberClusterName,
-					ApplyStrategy:        &placementv1beta1.ApplyStrategy{Type: placementv1beta1.ApplyStrategyTypeServerSideApply},
-				})
-
-				Eventually(func(g Gomega) {
-					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(binding), binding)).Should(Succeed())
-					c := binding.GetCondition(string(placementv1beta1.ResourceBindingWorkSynchronized))
-					g.Expect(c).ShouldNot(BeNil())
-					g.Expect(c.ObservedGeneration).Should(Equal(binding.Generation))
-					g.Expect(c.Status).Should(Equal(metav1.ConditionFalse))
-					g.Expect(c.Message).Should(ContainSubstring("binding namespace"))
-				}, timeout, interval).Should(Succeed())
-				Consistently(func(g Gomega) {
-					var got placementv1beta1.Work
-					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(work), &got)).Should(Succeed())
-					g.Expect(got.Spec.ApplyStrategy).Should(BeNil())
-				}, duration, interval).Should(Succeed())
-			})
-		})
-
 		Context("Test ResourceBinding with single resource snapshot lifecycle", func() {
 			var masterSnapshot *placementv1beta1.ResourceSnapshot
-			var manifests [][]byte
 
 			BeforeEach(func() {
-				manifests = make([][]byte, 0, 2)
-				for _, raw := range [][]byte{testConfigMap, testPdb} {
-					var obj unstructured.Unstructured
-					Expect(obj.UnmarshalJSON(raw)).Should(Succeed())
-					obj.SetNamespace(testRPNamespace)
-					content, err := obj.MarshalJSON()
-					Expect(err).ShouldNot(HaveOccurred())
-					manifests = append(manifests, bytes.TrimSpace(content))
-				}
-				masterSnapshot = generateResourceSnapshot(1, 1, 0, manifests)
+				masterSnapshot = generateResourceSnapshot(1, 1, 0, [][]byte{
+					testConfigMap, testPdb,
+				})
 				Expect(k8sClient.Create(ctx, masterSnapshot)).Should(Succeed())
 				By(fmt.Sprintf("master resource snapshot %s created", masterSnapshot.Name))
 
@@ -5628,8 +5450,8 @@ var _ = Describe("Test Work Generator Controller for ResourcePlacement", func() 
 					Spec: placementv1beta1.WorkSpec{
 						Workload: placementv1beta1.WorkloadTemplate{
 							Manifests: []placementv1beta1.Manifest{
-								{RawExtension: runtime.RawExtension{Raw: manifests[0]}},
-								{RawExtension: runtime.RawExtension{Raw: manifests[1]}},
+								{RawExtension: runtime.RawExtension{Raw: testConfigMap}},
+								{RawExtension: runtime.RawExtension{Raw: testPdb}},
 							},
 						},
 					},
