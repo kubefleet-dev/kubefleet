@@ -42,7 +42,7 @@ type WebhookAndAdmissionPolicyOptions struct {
 	EnableGuardRail bool
 
 	// A list of comma-separated usernames trusted by both the guard rail webhook and the
-	// mandatory placement write policy.
+	// placement write policy when the admission policy manager is enabled.
 	GuardRailWhitelistedUsers string
 
 	// Set the guard rail webhook to block users (with certain exceptions) from modifying the labels
@@ -119,7 +119,7 @@ func (o *WebhookAndAdmissionPolicyOptions) AddFlags(flags *flag.FlagSet) {
 		&o.GuardRailWhitelistedUsers,
 		"whitelisted-users",
 		"",
-		"A list of comma-separated usernames trusted by the guard rail webhook and the mandatory admission policy for Work, resource bindings, and resource snapshots.",
+		"A list of comma-separated usernames trusted by the guard rail webhook and the admission policy for Work, resource bindings, and resource snapshots.",
 	)
 
 	flags.BoolVar(
@@ -155,7 +155,7 @@ func (o *WebhookAndAdmissionPolicyOptions) AddFlags(flags *flag.FlagSet) {
 		&o.EnableAdmissionPolicyManager,
 		"enable-admission-policy-manager",
 		false,
-		"Enable the KubeFleet admission policy manager or not. KubeFleet admission policy manager manages admission policies that help enforce and validate certain behaviors, which serves as an in-process, more performant and more available alternative to some of the applicable KubeFleet validating webhooks.",
+		"Enable the KubeFleet admission policy manager and install write protection for Work, resource bindings, and resource snapshots.",
 	)
 
 	flags.StringVar(

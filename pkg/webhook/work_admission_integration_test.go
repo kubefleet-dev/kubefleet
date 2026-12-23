@@ -144,8 +144,8 @@ func TestWorkWriteAdmission(t *testing.T) {
 		clientConnectionType: new(options.URL),
 		serviceNamespace:     utils.FleetSystemNamespace,
 		serviceURL:           server.URL,
-		useCertManager:       true,
-		webhookCertName:      "test-certificate",
+		enableWorkFinalizer:  true,
+		caPEM:                pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}),
 	}
 	webhooks := config.buildFleetValidatingWebhooks()
 	i := slices.IndexFunc(webhooks, func(w admv1.ValidatingWebhook) bool { return w.Name == "fleet.work.validating" })
@@ -156,13 +156,10 @@ func TestWorkWriteAdmission(t *testing.T) {
 	webhookConfigKey := client.ObjectKey{Name: fleetValidatingWebhookCfgName}
 	var originalConfig, reconciledConfig admv1.ValidatingWebhookConfiguration
 	must(admin.Get(ctx, webhookConfigKey, &originalConfig))
-	// Simulate cert-manager injecting the CA before the next hub startup.
-	originalConfig.Webhooks[0].ClientConfig.CABundle = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	must(admin.Update(ctx, &originalConfig))
 	must(config.createValidatingWebhookConfiguration(ctx, webhooks[i:i+1], fleetValidatingWebhookCfgName))
 	must(admin.Get(ctx, webhookConfigKey, &reconciledConfig))
-	if reconciledConfig.UID != originalConfig.UID {
-		t.Fatalf("reconciled webhook configuration UID = %s, want %s", reconciledConfig.UID, originalConfig.UID)
+	if reconciledConfig.UID == originalConfig.UID {
+		t.Fatalf("reconciled webhook configuration UID = %s, want a replacement", reconciledConfig.UID)
 	}
 
 	must(admissionpolicymanager.EnsurePlacementWriteProtection(ctx, admin, writers, true))

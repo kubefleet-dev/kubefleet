@@ -33,8 +33,3 @@ type FakeManager struct {
 func (f *FakeManager) GetClient() client.Client {
 	return f.Client
 }
-
-// GetAPIReader returns the configured client for direct API reads.
-func (f *FakeManager) GetAPIReader() client.Reader {
-	return f.Client
-}

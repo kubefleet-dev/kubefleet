@@ -23,8 +23,8 @@ import (
 	testmanager "github.com/kubefleet-dev/kubefleet/test/utils/manager"
 )
 
-func TestInstallFleetValidatingWebhooks(t *testing.T) {
-	ctx := t.Context()
+func TestFleetWorkWebhookConfiguration(t *testing.T) {
+	t.Setenv("POD_NAMESPACE", utils.FleetSystemNamespace)
 	scheme := runtime.NewScheme()
 	if err := admv1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -32,29 +32,70 @@ func TestInstallFleetValidatingWebhooks(t *testing.T) {
 	if err := corev1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: utils.FleetSystemNamespace, UID: "fleet-system-uid"}}
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ns).Build()
-	cfg := &Config{
-		mgr:                  &testmanager.FakeManager{Client: c},
-		serviceNamespace:     utils.FleetSystemNamespace,
-		serviceURL:           "https://webhook.example.com",
-		clientConnectionType: new(options.URL),
-	}
-	if err := cfg.InstallFleetValidatingWebhooks(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var installed admv1.ValidatingWebhookConfiguration
-	if err := c.Get(ctx, client.ObjectKey{Name: fleetValidatingWebhookCfgName}, &installed); err != nil {
-		t.Fatal(err)
-	}
-	idx := slices.IndexFunc(installed.Webhooks, func(w admv1.ValidatingWebhook) bool { return w.Name == "fleet.work.validating" })
-	if idx < 0 {
-		t.Fatal("InstallFleetValidatingWebhooks() did not install the Work webhook with guardrail disabled")
-	}
-	got := installed.Webhooks[idx]
-	want := admv1.WebhookClientConfig{URL: new("https://webhook.example.com" + work.ValidationPath)}
-	if diff := cmp.Diff(want, got.ClientConfig); diff != "" {
-		t.Errorf("installed Work webhook client (-want +got):\n%s", diff)
+
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+	}{
+		{name: "manager disabled"},
+		{name: "manager enabled", enabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: utils.FleetSystemNamespace, UID: "fleet-system-uid"}}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ns).Build()
+			cfg, err := NewWebhookConfigFromOptions(&testmanager.FakeManager{Client: c}, &options.Options{
+				WebhookAndAdmissionPolicyOpts: options.WebhookAndAdmissionPolicyOptions{
+					ServiceName:                  "fleetwebhook",
+					ClientConnectionType:         "url",
+					EnableGuardRail:              true,
+					UseCertManager:               true,
+					EnableAdmissionPolicyManager: tc.enabled,
+				},
+			}, 8443)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cfg.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			var installed admv1.ValidatingWebhookConfiguration
+			if err := c.Get(ctx, client.ObjectKey{Name: fleetValidatingWebhookCfgName}, &installed); err != nil {
+				t.Fatal(err)
+			}
+			var workWebhookURL string
+			for _, w := range installed.Webhooks {
+				if w.Name == "fleet.work.validating" && w.ClientConfig.URL != nil {
+					workWebhookURL = *w.ClientConfig.URL
+				}
+			}
+			var wantURL string
+			if tc.enabled {
+				wantURL = cfg.serviceURL + work.ValidationPath
+			}
+			if workWebhookURL != wantURL {
+				t.Errorf("Work finalizer webhook URL = %q, want %q", workWebhookURL, wantURL)
+			}
+
+			var guardrail admv1.ValidatingWebhookConfiguration
+			if err := c.Get(ctx, client.ObjectKey{Name: fleetGuardRailWebhookCfgName}, &guardrail); err != nil {
+				t.Fatal(err)
+			}
+			var guardsWork, guardsWorkStatus bool
+			for _, w := range guardrail.Webhooks {
+				for _, rule := range w.Rules {
+					guardsWork = guardsWork || slices.Contains(rule.Resources, workResourceName)
+					guardsWorkStatus = guardsWorkStatus || slices.Contains(rule.Resources, workResourceName+"/status")
+				}
+			}
+			if want := !tc.enabled; guardsWork != want {
+				t.Errorf("guardrail matches Work = %t, want %t", guardsWork, want)
+			}
+			if !guardsWorkStatus {
+				t.Error("guardrail does not match Work status")
+			}
+		})
 	}
 }
 
@@ -98,7 +139,7 @@ func TestBuildFleetValidatingWebhooks(t *testing.T) {
 				serviceURL:           "test-url",
 				clientConnectionType: &url,
 			},
-			wantLength: 10,
+			wantLength: 9,
 		},
 		"enable workload": {
 			config: Config{
@@ -108,7 +149,7 @@ func TestBuildFleetValidatingWebhooks(t *testing.T) {
 				clientConnectionType: &url,
 				enableWorkload:       true,
 			},
-			wantLength: 8,
+			wantLength: 7,
 		},
 		"enable PDBs": {
 			config: Config{
@@ -118,7 +159,7 @@ func TestBuildFleetValidatingWebhooks(t *testing.T) {
 				clientConnectionType: &url,
 				enablePDBs:           true,
 			},
-			wantLength: 9,
+			wantLength: 8,
 		},
 	}
 

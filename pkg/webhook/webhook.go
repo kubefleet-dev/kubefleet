@@ -47,7 +47,6 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/util/retry"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -153,10 +152,12 @@ func AddToManager(m manager.Manager, config *Config) error {
 			return err
 		}
 	}
-	m.GetWebhookServer().Register(work.ValidationPath, &admission.Webhook{Handler: &work.Validator{
-		WhiteListedUsers: config.whiteListedUsers,
-		MemberClusters:   m.GetAPIReader(),
-	}})
+	if config.enableWorkFinalizer {
+		m.GetWebhookServer().Register(work.ValidationPath, &admission.Webhook{Handler: &work.Validator{
+			WhiteListedUsers: config.whiteListedUsers,
+			MemberClusters:   m.GetAPIReader(),
+		}})
+	}
 	AddToManagerMemberclusterValidator(m, config.networkingAgentsEnabled)
 	return AddToManagerFleetResourceValidator(m, config.whiteListedUsers, config.denyModifyMemberClusterLabels)
 }
@@ -175,7 +176,8 @@ type Config struct {
 
 	clientConnectionType *options.WebhookClientConnectionType
 
-	enableGuardRail bool
+	enableGuardRail     bool
+	enableWorkFinalizer bool
 
 	denyModifyMemberClusterLabels bool
 	enableWorkload                bool
@@ -254,7 +256,7 @@ func NewWebhookConfigFromOptions(mgr manager.Manager, opts *options.Options, web
 	webhookClientConnectionType := options.WebhookClientConnectionType(opts.WebhookAndAdmissionPolicyOpts.ClientConnectionType)
 	whiteListedUsers := strings.Split(opts.WebhookAndAdmissionPolicyOpts.GuardRailWhitelistedUsers, ",")
 
-	return NewWebhookConfig(
+	config, err := NewWebhookConfig(
 		mgr,
 		opts.WebhookAndAdmissionPolicyOpts.ServiceName,
 		webhookPort,
@@ -268,6 +270,11 @@ func NewWebhookConfigFromOptions(mgr manager.Manager, opts *options.Options, web
 		FleetWebhookCertName,
 		whiteListedUsers,
 		opts.ClusterMgmtOpts.NetworkingAgentsEnabled)
+	if err != nil {
+		return nil, err
+	}
+	config.enableWorkFinalizer = opts.WebhookAndAdmissionPolicyOpts.EnableAdmissionPolicyManager
+	return config, nil
 }
 
 func (w *Config) Start(ctx context.Context) error {
@@ -340,9 +347,12 @@ func (w *Config) checkValidatingWebhookCABundle(ctx context.Context, cl client.C
 	return nil
 }
 
-// createFleetWebhookConfiguration installs the remaining webhook configurations from the leader.
+// createFleetWebhookConfiguration installs the webhook configurations from the leader.
 func (w *Config) createFleetWebhookConfiguration(ctx context.Context) error {
 	if err := w.createMutatingWebhookConfiguration(ctx, w.buildFleetMutatingWebhooks(), fleetMutatingWebhookCfgName); err != nil {
+		return err
+	}
+	if err := w.createValidatingWebhookConfiguration(ctx, w.buildFleetValidatingWebhooks(), fleetValidatingWebhookCfgName); err != nil {
 		return err
 	}
 	if w.enableGuardRail {
@@ -351,11 +361,6 @@ func (w *Config) createFleetWebhookConfiguration(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// InstallFleetValidatingWebhooks registers the validators before the placement policy enables the Work exception.
-func (w *Config) InstallFleetValidatingWebhooks(ctx context.Context) error {
-	return w.createValidatingWebhookConfiguration(ctx, w.buildFleetValidatingWebhooks(), fleetValidatingWebhookCfgName)
 }
 
 // buildWebhookAnnotations creates annotations for webhook configurations.
@@ -443,7 +448,7 @@ func (w *Config) createValidatingWebhookConfiguration(ctx context.Context, webho
 
 	// We need to ensure this webhook configuration is garbage collected if Fleet is uninstalled from the cluster.
 	// Since the fleet-system namespace is a prerequisite for core Fleet components, we bind to this namespace.
-	if err := bindWebhookConfigToFleetSystem(ctx, w.mgr.GetAPIReader(), &validatingWebhookConfig); err != nil {
+	if err := bindWebhookConfigToFleetSystem(ctx, w.mgr.GetClient(), &validatingWebhookConfig); err != nil {
 		return err
 	}
 
@@ -451,27 +456,15 @@ func (w *Config) createValidatingWebhookConfiguration(ctx context.Context, webho
 		if !apierrors.IsAlreadyExists(err) {
 			return err
 		}
-		// Keep the configuration installed while reconciling it; deleting it would briefly
-		// let Work writes bypass admission.
-		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-			var current admv1.ValidatingWebhookConfiguration
-			if err := w.mgr.GetAPIReader().Get(ctx, client.ObjectKey{Name: configName}, &current); err != nil {
-				return err
-			}
-			desired := validatingWebhookConfig.DeepCopy()
-			desired.ResourceVersion = current.ResourceVersion
-			if w.useCertManager && current.Annotations["cert-manager.io/inject-ca-from"] == annotations["cert-manager.io/inject-ca-from"] {
-				for i := range desired.Webhooks {
-					for _, existing := range current.Webhooks {
-						if desired.Webhooks[i].Name == existing.Name {
-							desired.Webhooks[i].ClientConfig.CABundle = existing.ClientConfig.CABundle
-							break
-						}
-					}
-				}
-			}
-			return w.mgr.GetClient().Update(ctx, desired)
-		})
+		klog.V(2).InfoS("validating webhook configuration exists, need to overwrite", "name", configName)
+		if err := w.mgr.GetClient().Delete(ctx, &validatingWebhookConfig); err != nil {
+			return err
+		}
+		if err := w.mgr.GetClient().Create(ctx, &validatingWebhookConfig); err != nil {
+			return err
+		}
+		klog.V(2).InfoS("successfully overwritten validating webhook configuration", "name", configName)
+		return nil
 	}
 	klog.V(2).InfoS("successfully created validating webhook configuration", "name", configName)
 	return nil
@@ -479,22 +472,25 @@ func (w *Config) createValidatingWebhookConfiguration(ctx context.Context, webho
 
 // buildValidatingWebHooks returns a slice of fleet validating webhook objects.
 func (w *Config) buildFleetValidatingWebhooks() []admv1.ValidatingWebhook {
-	webHooks := []admv1.ValidatingWebhook{{
-		Name:                    "fleet.work.validating",
-		ClientConfig:            w.createClientConfig(work.ValidationPath),
-		FailurePolicy:           &failFailurePolicy,
-		SideEffects:             &sideEffortsNone,
-		AdmissionReviewVersions: admissionReviewVersions,
-		Rules: []admv1.RuleWithOperations{{
-			Operations: []admv1.OperationType{admv1.Update},
-			Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{"*"}, []string{workResourceName}, &namespacedScope),
-		}},
-		MatchConditions: []admv1.MatchCondition{{
-			Name:       "cleanup-finalizer-changed",
-			Expression: admissionpolicymanager.WorkCleanupFinalizerChangedCEL,
-		}},
-		TimeoutSeconds: longWebhookTimeout,
-	}}
+	var webHooks []admv1.ValidatingWebhook
+	if w.enableWorkFinalizer {
+		webHooks = append(webHooks, admv1.ValidatingWebhook{
+			Name:                    "fleet.work.validating",
+			ClientConfig:            w.createClientConfig(work.ValidationPath),
+			FailurePolicy:           &failFailurePolicy,
+			SideEffects:             &sideEffortsNone,
+			AdmissionReviewVersions: admissionReviewVersions,
+			Rules: []admv1.RuleWithOperations{{
+				Operations: []admv1.OperationType{admv1.Update},
+				Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{"*"}, []string{workResourceName}, &namespacedScope),
+			}},
+			MatchConditions: []admv1.MatchCondition{{
+				Name:       "cleanup-finalizer-changed",
+				Expression: admissionpolicymanager.WorkCleanupFinalizerChangedCEL,
+			}},
+			TimeoutSeconds: longWebhookTimeout,
+		})
+	}
 
 	// When enableWorkload is true, skip pod and replicaset validating webhooks to allow workloads
 	if !w.enableWorkload {
@@ -718,6 +714,10 @@ func (w *Config) buildFleetGuardRailValidatingWebhooks() []admv1.ValidatingWebho
 		Rule:       createRule([]string{appsv1.SchemeGroupVersion.Group}, []string{appsv1.SchemeGroupVersion.Version}, appsV1Resources, &namespacedScope),
 	})
 
+	workResources := []string{workResourceName + "/status"}
+	if !w.enableWorkFinalizer {
+		workResources = append(workResources, workResourceName)
+	}
 	namespacedResourcesRules = append(namespacedResourcesRules,
 		admv1.RuleWithOperations{
 			Operations: cuOperations,
@@ -758,7 +758,7 @@ func (w *Config) buildFleetGuardRailValidatingWebhooks() []admv1.ValidatingWebho
 		},
 		admv1.RuleWithOperations{
 			Operations: cuOperations,
-			Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{placementv1beta1.GroupVersion.Version}, []string{workResourceName + "/status"}, &namespacedScope),
+			Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{placementv1beta1.GroupVersion.Version}, workResources, &namespacedScope),
 		},
 		admv1.RuleWithOperations{
 			Operations: cuOperations,
@@ -1026,7 +1026,7 @@ func genCertAndKeyFile(certData, keyData []byte, certDir string) error {
 }
 
 // bindWebhookConfigToFleetSystem sets the OwnerReference of the argued ValidatingWebhookConfiguration to the cluster scoped fleet-system namespace.
-func bindWebhookConfigToFleetSystem(ctx context.Context, k8Client client.Reader, validatingWebhookConfig *admv1.ValidatingWebhookConfiguration) error {
+func bindWebhookConfigToFleetSystem(ctx context.Context, k8Client client.Client, validatingWebhookConfig *admv1.ValidatingWebhookConfiguration) error {
 	var fleetNs corev1.Namespace
 	if err := k8Client.Get(ctx, client.ObjectKey{Name: "fleet-system"}, &fleetNs); err != nil {
 		return err

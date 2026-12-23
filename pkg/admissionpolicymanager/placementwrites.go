@@ -46,7 +46,7 @@ type placementWritePolicy struct {
 	owner              metav1.OwnerReference
 }
 
-// EnsurePlacementWriteProtection installs the mandatory policy without involving the optional policy manager's garbage collection.
+// EnsurePlacementWriteProtection installs the policy independently of user-provided policy manager configuration.
 // Enable the Work finalizer exception only after its validating webhook has been installed.
 func EnsurePlacementWriteProtection(ctx context.Context, c client.Client, writers []string, allowWorkFinalizer bool) error {
 	var ns corev1.Namespace

@@ -26,3 +26,14 @@ Protect `works.placement.kubernetes-fleet.io` in both served versions without de
 
 - Envtest covers both Work versions and all served versions of the four binding and snapshot APIs, including binding and snapshot status, collection deletion, and the narrow garbage collection exception.
 - `make reviewable` and Helm lint passed. The full Kind E2E suite was not run.
+
+## Approved permission scope
+
+- Opt in through the existing admission policy manager flag and reuse its existing policy and binding permissions. Leave the flag off by default upstream and retain the original guardrail when it is off.
+- Restore leader-only delete-and-recreate of webhook configurations without granting new RBAC permissions. On first install, enable the cleanup exception only after the Work webhook is registered. A temporary gap in finalizer identity verification during replacement is accepted; the installed policy still protects spec writes.
+- Managed Fleet deployment wiring is a separate rollout step.
+
+## Permission-scope verification
+
+- Focused race tests and envtest verify webhook selection in both flag modes, the legacy guardrail, and admission behavior after webhook replacement.
+- `make reviewable` and both Helm lint modes passed. The hub-agent RBAC template matches the PR base exactly.

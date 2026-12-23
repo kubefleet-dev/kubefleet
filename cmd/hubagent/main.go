@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"math"
@@ -195,64 +196,7 @@ func main() {
 	}
 
 	ctx := ctrl.SetupSignalHandler()
-
-	// Install the policy before narrowing any Work webhook left over from an earlier version.
-	// Use an uncached client because the controller manager has not started.
-	hubUncachedClient, err := client.New(defaultCfg, client.Options{Scheme: scheme})
-	if err != nil {
-		klog.ErrorS(err, "failed to create uncached client for admission policies")
-		exitWithErrorFunc()
-	}
-	placementWriters := strings.Split(opts.WebhookAndAdmissionPolicyOpts.GuardRailWhitelistedUsers, ",")
-	if err := admissionpolicymanager.EnsurePlacementWriteProtection(ctx, hubUncachedClient, placementWriters, false); err != nil {
-		klog.ErrorS(err, "failed to install mandatory placement write protection")
-		exitWithErrorFunc()
-	}
-
-	if opts.WebhookAndAdmissionPolicyOpts.EnableWebhooks {
-		// Generate webhook configuration with certificates
-		webhookConfig, err := webhook.NewWebhookConfigFromOptions(mgr, opts, FleetWebhookPort)
-		if err != nil {
-			klog.ErrorS(err, "unable to create webhook config")
-			exitWithErrorFunc()
-		}
-
-		// Setup webhooks with the manager
-		if err := SetupWebhook(mgr, webhookConfig); err != nil {
-			klog.ErrorS(err, "unable to set up webhook")
-			exitWithErrorFunc()
-		}
-		if err := webhookConfig.InstallFleetValidatingWebhooks(ctx); err != nil {
-			klog.ErrorS(err, "unable to install Fleet validating webhooks")
-			exitWithErrorFunc()
-		}
-		if err := admissionpolicymanager.EnsurePlacementWriteProtection(ctx, hubUncachedClient, placementWriters, true); err != nil {
-			klog.ErrorS(err, "failed to enable the Work cleanup-finalizer exception")
-			exitWithErrorFunc()
-		}
-
-		// Add webhook server readiness check to ensure the pod is not marked ready until
-		// the webhook HTTPS listener is actually serving. This uses controller-runtime's
-		// built-in StartedChecker which verifies the server is listening on the port.
-		if err := mgr.AddReadyzCheck("webhook-server", mgr.GetWebhookServer().StartedChecker()); err != nil {
-			klog.ErrorS(err, "unable to set up webhook server readiness check")
-			exitWithErrorFunc()
-		}
-
-		// When using cert-manager, add a readiness check to ensure CA bundles are injected before marking ready.
-		// This prevents the pod from accepting traffic before cert-manager has populated the webhook CA bundles,
-		// which would cause webhook calls to fail.
-		if opts.WebhookAndAdmissionPolicyOpts.UseCertManager {
-			if err := mgr.AddReadyzCheck("cert-manager-ca-injection", func(req *http.Request) error {
-				return webhookConfig.CheckCAInjection(req.Context())
-			}); err != nil {
-				klog.ErrorS(err, "unable to set up cert-manager CA injection readiness check")
-				exitWithErrorFunc()
-			}
-			klog.V(2).InfoS("Added cert-manager CA injection readiness check")
-		}
-	}
-
+	var installPlacementProtectionAfterWebhook func(context.Context) error
 	if opts.WebhookAndAdmissionPolicyOpts.EnableAdmissionPolicyManager {
 		policyManagerCfgs := admissionpolicymanager.DefaultPolicyGeneratorConfigsForV0APIs
 		if opts.FeatureFlags.EnablePlacementPolicyAPIs {
@@ -275,6 +219,12 @@ func main() {
 			// Note that validation has been performed when the flags are parsed.
 		}
 
+		// Use an uncached client because the controller manager has not started.
+		hubUncachedClient, err := client.New(defaultCfg, client.Options{Scheme: scheme})
+		if err != nil {
+			klog.ErrorS(err, "failed to create uncached client for the admission policy manager")
+			exitWithErrorFunc()
+		}
 		policyMgr, err := admissionpolicymanager.New(hubUncachedClient, policyManagerCfgs)
 		if err != nil {
 			klog.ErrorS(err, "failed to create the admission policy manager")
@@ -284,6 +234,55 @@ func main() {
 		if err := policyMgr.Start(ctx); err != nil {
 			klog.ErrorS(err, "failed to start the admission policy manager")
 			exitWithErrorFunc()
+		}
+
+		placementWriters := strings.Split(opts.WebhookAndAdmissionPolicyOpts.GuardRailWhitelistedUsers, ",")
+		if opts.WebhookAndAdmissionPolicyOpts.EnableWebhooks {
+			installPlacementProtectionAfterWebhook = func(ctx context.Context) error {
+				if err := admissionpolicymanager.EnsurePlacementWriteProtection(ctx, hubUncachedClient, placementWriters, true); err != nil {
+					return fmt.Errorf("install placement write protection with the Work cleanup exception: %w", err)
+				}
+				return nil
+			}
+		} else if err := admissionpolicymanager.EnsurePlacementWriteProtection(ctx, hubUncachedClient, placementWriters, false); err != nil {
+			klog.ErrorS(err, "failed to install placement write protection")
+			exitWithErrorFunc()
+		}
+	}
+
+	if opts.WebhookAndAdmissionPolicyOpts.EnableWebhooks {
+		// Generate webhook configuration with certificates
+		webhookConfig, err := webhook.NewWebhookConfigFromOptions(mgr, opts, FleetWebhookPort)
+		if err != nil {
+			klog.ErrorS(err, "unable to create webhook config")
+			exitWithErrorFunc()
+		}
+
+		// Setup webhooks with the manager
+		if err := SetupWebhook(mgr, webhookConfig, installPlacementProtectionAfterWebhook); err != nil {
+			klog.ErrorS(err, "unable to set up webhook")
+			exitWithErrorFunc()
+		}
+
+		// Add webhook server readiness check to ensure the pod is not marked ready until
+		// the webhook HTTPS listener is actually serving. This uses controller-runtime's
+		// built-in StartedChecker which verifies the server is listening on the port.
+		if err := mgr.AddReadyzCheck("webhook-server", mgr.GetWebhookServer().StartedChecker()); err != nil {
+			klog.ErrorS(err, "unable to set up webhook server readiness check")
+			exitWithErrorFunc()
+		}
+
+		// When using cert-manager, add a readiness check to ensure CA bundles are injected before marking ready.
+		// This prevents the pod from accepting traffic before cert-manager has populated the webhook CA bundles,
+		// which would cause webhook calls to fail.
+		if opts.WebhookAndAdmissionPolicyOpts.UseCertManager {
+			if err := mgr.AddReadyzCheck("cert-manager-ca-injection", func(req *http.Request) error {
+				return webhookConfig.CheckCAInjection(req.Context())
+			}); err != nil {
+				klog.ErrorS(err, "unable to set up cert-manager CA injection readiness check")
+				exitWithErrorFunc()
+			}
+			klog.V(2).InfoS("Added cert-manager CA injection readiness check")
 		}
 	}
 
@@ -318,9 +317,17 @@ func main() {
 	wg.Wait()
 }
 
-// SetupWebhook registers the webhook config and webhook handlers with the manager.
-func SetupWebhook(mgr manager.Manager, webhookConfig *webhook.Config) error {
-	if err := mgr.Add(webhookConfig); err != nil {
+// SetupWebhook registers the handlers and runs afterInstall on the leader once the webhook configurations are created.
+func SetupWebhook(mgr manager.Manager, webhookConfig *webhook.Config, afterInstall func(context.Context) error) error {
+	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		if err := webhookConfig.Start(ctx); err != nil {
+			return err
+		}
+		if afterInstall != nil {
+			return afterInstall(ctx)
+		}
+		return nil
+	})); err != nil {
 		klog.ErrorS(err, "unable to add WebhookConfig")
 		return err
 	}

@@ -95,8 +95,9 @@ cleanup finalizers; administrators must verify and clean up any such objects sep
 
 ### Placement write protection
 
-The hub agent installs a mandatory, fail-closed validating admission policy, even when
-`enableAdmissionPolicyManager=false`. The policy protects creates, updates, and deletes of Work,
+Set `enableAdmissionPolicyManager=true` (`--enable-admission-policy-manager=true` for non-Helm
+deployments) to install the fail-closed placement write policy and binding. The policy protects
+creates, updates, and deletes of Work,
 ResourceBinding, ClusterResourceBinding, ResourceSnapshot, and ClusterResourceSnapshot in
 `placement.kubernetes-fleet.io` across served versions. It also protects binding and snapshot status.
 Callers must be in `system:masters` or `kubeadm:cluster-admins`, or listed in `--whitelisted-users`.
@@ -104,19 +105,21 @@ The Kubernetes garbage collector and namespace controller retain the ability to 
 
 Member agents can still report Work status via `works/status`. With `enableWebhook=true`, the
 assigned member can also add or remove the Work cleanup finalizer without changing other fields.
-That exception fails closed if the webhook is unavailable; ordinary writes remain governed by the
-policy. Disabling webhooks disables the member cleanup-finalizer exception. These checks do not
-validate existing objects or cover experimental APIs.
+The exception fails closed when the installed webhook cannot be reached. During webhook
+configuration replacement, identity verification can briefly be absent; the policy still
+blocks spec changes by untrusted callers. Disabling webhooks disables the member
+cleanup-finalizer exception. These checks do not validate existing objects or cover experimental APIs.
 
 The chart whitelists the hub Deployment's service account. Use a different credential for each
 member agent's hub connection; admission cannot distinguish clients that share the hub agent's
 identity or an admin group. For non-Helm installations where the hub agent is not in an admin
 group, add the username reported by `kubectl auth whoami` with the hub agent's credential to
-`--whitelisted-users`. Grant the hub identity the chart's permissions to install and update the
-policy and its binding and, when enabled, to update the Fleet validating webhook configurations.
-The hub requires the `admissionregistration.k8s.io/v1` policy and binding APIs and an enabled
+`--whitelisted-users`. Use the existing admission policy manager RBAC permissions. This feature
+requires the `admissionregistration.k8s.io/v1` policy and binding APIs and an enabled
 `ValidatingAdmissionPolicy` admission plugin. Restrict who can modify these admission configurations:
 `failurePolicy: Fail` does not protect requests if the policy or its binding is removed.
+Before turning off the admission policy manager, remove the `fleet-protect-placement-internals`
+binding and policy as a cluster administrator. Turning off the flag does not remove existing policies.
 
 ## Parameters
 
@@ -158,7 +161,7 @@ The hub requires the `admissionregistration.k8s.io/v1` policy and binding APIs a
 | `enableWorkload` | Enable kubernetes builtin workload to run in hub cluster | `false` |
 | `additionalConfigData` | Additional key-value data to include in the hub agent config map | `{}` |
 | `additionalConfigDataMountPath` | Mount path for the additional config data volume | `/etc/kubefleet/additional-config` |
-| `enableAdmissionPolicyManager` | Enable the admission policy manager to enforce VAP-based policies on the hub cluster | `false` |
+| `enableAdmissionPolicyManager` | Enable VAP-based policies on the hub cluster, including placement write protection | `false` |
 | `admissionPolicyManagerConfigName` | Name of the key that contains the admission policy manager configuration in the hub agent config map | `""` |
 
 ## Certificate Management
