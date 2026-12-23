@@ -114,11 +114,16 @@ var (
 		APIGroups: []string{clusterv1beta1.GroupVersion.Group},
 		Resources: []string{"*"},
 	}
-	// FleetPlacementRule lets the member agent watch Work, manage its finalizers, and report status.
+	// FleetPlacementRule lets the member agent watch Work and manage its cleanup finalizer.
 	FleetPlacementRule = rbacv1.PolicyRule{
-		Verbs:     []string{"get", "list", "watch", "update", "patch"},
+		Verbs:     []string{"get", "list", "watch", "update"},
 		APIGroups: []string{placementv1beta1.GroupVersion.Group},
-		Resources: []string{"works", "works/status"},
+		Resources: []string{"works"},
+	}
+	FleetWorkStatusRule = rbacv1.PolicyRule{
+		Verbs:     []string{"update"},
+		APIGroups: []string{placementv1beta1.GroupVersion.Group},
+		Resources: []string{"works/status"},
 	}
 	// FleetPlacementPolicyWorkRule lets the member agent apply the Works of the experimental
 	// placement policy APIs; it is granted only when the hub agent runs with those APIs enabled.

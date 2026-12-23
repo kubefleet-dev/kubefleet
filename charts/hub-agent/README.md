@@ -93,6 +93,49 @@ The ResourcePlacement pipeline does not process placements or bindings in Fleet-
 namespaces. The upgrade does not remove Work objects previously generated from those bindings or clear their
 cleanup finalizers; administrators must verify and clean up any such objects separately.
 
+### Placement write protection
+
+The admission policy manager (`enableAdmissionPolicyManager=true` in Helm, or
+`--enable-admission-policy-manager=true` otherwise) includes the fail-closed placement write
+policy in its built-in defaults. The policy protects creates, updates, and deletes of Work,
+ResourceBinding, ClusterResourceBinding, ResourceSnapshot, and ClusterResourceSnapshot in
+`placement.kubernetes-fleet.io` across served versions. It also protects binding and snapshot status.
+By default, no usernames are allowlisted: ordinary writes require membership in `system:masters`
+or `kubeadm:cluster-admins`. The Kubernetes garbage collector and namespace controller retain the
+ability to delete objects.
+
+**Before enabling the manager**, provide the exact hub-agent username in the policy manager config
+if the agent is not in one of those admin groups. Otherwise the policy denies the agent's writes.
+For example, add this entry for the `hub-agent` Helm release in `fleet-system`:
+
+```yaml
+protectPlacementInternals:
+  WhitelistedUsernames:
+    - system:serviceaccount:fleet-system:hub-agent-sa
+```
+
+For Helm, place the file contents in `additionalConfigData` and set
+`admissionPolicyManagerConfigName` to the corresponding key. For other deployments, pass the file
+via `--admission-policy-manager-config`. A custom file replaces the defaults: include every
+generator you want enabled. If the file omits `protectPlacementInternals`, the running manager
+does not install the protection and removes any policy and binding it previously managed for it.
+The guardrail webhook's `--whitelisted-users` flag does not configure this policy.
+
+Member agents can still report Work status via `works/status` and add or remove the Work cleanup
+finalizer in `fleet-member-*` namespaces, provided no other field changes. The policy does not check
+which member made the change; it relies on each member agent's RBAC being limited to its own namespace.
+Any other caller with update access to Work in a member namespace can also toggle the cleanup
+finalizer. Removing it can leave applied resources orphaned on the member cluster; adding it can
+stall deletion of the Work. These checks do not validate existing objects or cover experimental APIs.
+
+Use a different credential for each member agent's hub connection; admission cannot distinguish
+clients that share the hub agent's identity or an admin group. This feature
+requires the `admissionregistration.k8s.io/v1` policy and binding APIs and an enabled
+`ValidatingAdmissionPolicy` admission plugin. Restrict who can modify these admission configurations:
+`failurePolicy: Fail` does not protect requests if the policy or its binding is removed.
+Before turning off the admission policy manager, remove the `fleet-protect-placement-internals`
+binding and policy as a cluster administrator. Turning off the flag does not remove existing policies.
+
 ## Parameters
 
 | Parameter | Description | Default |
@@ -133,7 +176,7 @@ cleanup finalizers; administrators must verify and clean up any such objects sep
 | `enableWorkload` | Enable kubernetes builtin workload to run in hub cluster | `false` |
 | `additionalConfigData` | Additional key-value data to include in the hub agent config map | `{}` |
 | `additionalConfigDataMountPath` | Mount path for the additional config data volume | `/etc/kubefleet/additional-config` |
-| `enableAdmissionPolicyManager` | Enable the admission policy manager to enforce VAP-based policies on the hub cluster | `false` |
+| `enableAdmissionPolicyManager` | Enable VAP-based policies on the hub cluster, including placement write protection | `false` |
 | `admissionPolicyManagerConfigName` | Name of the key that contains the admission policy manager configuration in the hub agent config map | `""` |
 
 ## Certificate Management
