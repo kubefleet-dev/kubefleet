@@ -117,10 +117,6 @@ Resources implement `Conditioned` (for status conditions) and `ConditionedObj` (
 
 Refer to `.github/.copilot/domain_knowledge/` for entity relationships, workflows, and ubiquitous language. Update these files as understanding grows.
 
-### Specifications
-
-Use `.github/.copilot/specifications/` for feature specs. Ask which specifications apply if unclear.
-
 ### Breadcrumb Protocol
 
 For non-trivial tasks, create a breadcrumb file at `.github/.copilot/breadcrumbs/yyyy-mm-dd-HHMM-{title}.md` to track decisions and progress. Update it before and after code changes, and get plan approval before implementation. See existing breadcrumbs for format examples.
