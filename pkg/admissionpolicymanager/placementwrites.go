@@ -44,15 +44,27 @@ func (g *PlacementWriteValidatingAdmissionPolicyGenerator) Validate() error {
 
 func workCleanupFinalizerOnly() CELExprTreeNode {
 	return LogicalAnd(
-		RawCELExpr(fmt.Sprintf(`object.metadata.?finalizers.orValue([]).exists(f, f == "%[1]s") !=
-			oldObject.metadata.?finalizers.orValue([]).exists(f, f == "%[1]s")`, placementv1beta1.WorkFinalizer)),
-		RawCELExpr(fmt.Sprintf(`object.metadata.?finalizers.orValue([]).filter(f, f != "%[1]s") ==
-			oldObject.metadata.?finalizers.orValue([]).filter(f, f != "%[1]s")`, placementv1beta1.WorkFinalizer)),
-		RawCELExpr(`object.?spec == oldObject.?spec`),
-		RawCELExpr(`object.metadata.?labels == oldObject.metadata.?labels`),
-		RawCELExpr(`object.metadata.?annotations == oldObject.metadata.?annotations`),
-		RawCELExpr(`object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences`),
+		finalizerPresenceChanged(placementv1beta1.WorkFinalizer),
+		otherFinalizersUnchanged(placementv1beta1.WorkFinalizer),
+		objectFieldUnchanged("?spec"),
+		objectFieldUnchanged("metadata.?labels"),
+		objectFieldUnchanged("metadata.?annotations"),
+		objectFieldUnchanged("metadata.?ownerReferences"),
 	)
+}
+
+func finalizerPresenceChanged(finalizer string) CELExprTreeNode {
+	return RawCELExpr(fmt.Sprintf(`object.metadata.?finalizers.orValue([]).exists(f, f == "%[1]s") !=
+		oldObject.metadata.?finalizers.orValue([]).exists(f, f == "%[1]s")`, finalizer))
+}
+
+func otherFinalizersUnchanged(finalizer string) CELExprTreeNode {
+	return RawCELExpr(fmt.Sprintf(`object.metadata.?finalizers.orValue([]).filter(f, f != "%[1]s") ==
+		oldObject.metadata.?finalizers.orValue([]).filter(f, f != "%[1]s")`, finalizer))
+}
+
+func objectFieldUnchanged(path string) CELExprTreeNode {
+	return RawCELExpr(fmt.Sprintf(`object.%[1]s == oldObject.%[1]s`, path))
 }
 
 func (g *PlacementWriteValidatingAdmissionPolicyGenerator) PoliciesWithBindings() ([]PolicyWithBindings, error) {
