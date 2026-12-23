@@ -638,6 +638,11 @@ func (r *Reconciler) processOneSelectedResource(
 		return nil, nil, false, controller.NewUnexpectedBehaviorError(unMarshallErr)
 	}
 
+	if namespace := resourceBinding.GetNamespace(); namespace != "" && uResource.GetNamespace() != namespace {
+		return nil, nil, false, controller.NewUserError(fmt.Errorf("selected resource %s (%s) has namespace %q; binding namespace is %q",
+			klog.KObj(&uResource), uResource.GroupVersionKind(), uResource.GetNamespace(), namespace))
+	}
+
 	uGVK := uResource.GetObjectKind().GroupVersionKind().GroupKind()
 	switch uGVK {
 	case utils.ClusterResourceEnvelopeGK:
