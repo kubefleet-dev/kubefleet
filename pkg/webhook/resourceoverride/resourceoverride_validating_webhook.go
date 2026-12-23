@@ -48,14 +48,14 @@ type resourceOverrideValidator struct {
 	authorizer validator.OverrideAuthorizer
 }
 
-// Add registers the webhook for K8s built-in object types.
-func Add(mgr manager.Manager) error {
+// Add registers the validating webhook with the supplied authorizer.
+func Add(mgr manager.Manager, authorizer validator.OverrideAuthorizer) {
 	hookServer := mgr.GetWebhookServer()
 	hookServer.Register(ValidationPath, &webhook.Admission{Handler: &resourceOverrideValidator{
-		client:  mgr.GetAPIReader(),
-		decoder: admission.NewDecoder(mgr.GetScheme()),
+		client:     mgr.GetAPIReader(),
+		decoder:    admission.NewDecoder(mgr.GetScheme()),
+		authorizer: authorizer,
 	}})
-	return nil
 }
 
 // Handle resourceOverrideValidator checks to see if resource override is valid.

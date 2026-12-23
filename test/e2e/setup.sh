@@ -144,6 +144,7 @@ helm install hub-agent ../../charts/hub-agent/ \
     --set useCertManager=true \
     --set webhookCertSecretName=fleet-webhook-server-cert \
     --set enableWebhook=true \
+    --set enableSelectedResourceAuthorization=true \
     --set enableWorkload=true \
     --set webhookClientConnectionType=service \
     --set forceDeleteWaitTime="1m0s" \

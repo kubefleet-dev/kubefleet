@@ -83,6 +83,25 @@ helm upgrade hub-agent oci://ghcr.io/kubefleet-dev/kubefleet/charts/hub-agent \
 helm upgrade hub-agent kubefleet/hub-agent --namespace fleet-system
 ```
 
+Selected-resource authorization is disabled by default. To enable it, set both
+`enableWebhook=true` and `enableSelectedResourceAuthorization=true`. The chart then
+grants the hub-agent permission to create SubjectAccessReviews.
+
+When enabled, requesters need:
+
+- For placement selectors with a resource name, `get` on that resource. For selectors
+  without a name (including label selectors), `list` on the selected resource type in
+  the selected namespace. Namespace selectors themselves require `get` for a named
+  namespace or `list` when selecting namespaces by labels. A cluster placement that
+  selects whole namespaces also requires `list` on each eligible namespaced resource
+  type in every selected namespace.
+- For overrides, `patch` or `delete` on each selected resource, according to the active
+  override rule. RBAC overrides can require additional privilege-protection permissions:
+  `escalate` when a Role or ClusterRole patch changes permissions, and `bind` when a
+  RoleBinding or ClusterRoleBinding is patched. RoleBinding checks conservatively
+  require `bind` on both Roles and ClusterRoles; ClusterRoleBinding checks require it
+  on ClusterRoles.
+
 _See [parameters](#parameters) below._
 
 _See [helm install](https://helm.sh/docs/helm/helm_install/) for command documentation._
@@ -107,6 +126,7 @@ cleanup finalizers; administrators must verify and clean up any such objects sep
 | `tolerations` | Tolerations for hub-agent pods | `[]` |
 | `logVerbosity` | Log level (klog V logs) | `5` |
 | `enableWebhook` | Enable webhook server | `true` |
+| `enableSelectedResourceAuthorization` | Check requester access to resources selected by placements and overrides (`--enable-selected-resource-authorization`). Requires `enableWebhook=true`. | `false` |
 | `webhookServiceName` | Webhook service name | `fleetwebhook` |
 | `enableGuardRail` | Enable guard rail webhook configurations | `true` |
 | `webhookClientConnectionType` | Connection type for webhook client (service or url) | `service` |
