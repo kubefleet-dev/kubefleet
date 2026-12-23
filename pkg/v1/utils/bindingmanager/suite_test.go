@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	placementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 )
 
@@ -81,6 +82,7 @@ var _ = BeforeSuite(func() {
 
 	By("Setting up the scheme")
 	Expect(placementv1alpha1.AddToScheme(scheme.Scheme)).To(Succeed())
+	Expect(kfclusterv1alpha1.AddToScheme(scheme.Scheme)).To(Succeed())
 
 	By("Building the K8s client")
 	hubClient, err = client.New(hubCfg, client.Options{Scheme: scheme.Scheme})

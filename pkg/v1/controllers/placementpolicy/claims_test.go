@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	kferrors "github.com/kubefleet-dev/kubefleet/pkg/utils/errors"
 )
@@ -207,11 +208,11 @@ func TestDesiredClaims(t *testing.T) {
 
 func TestClaimReadyToRotate(t *testing.T) {
 	completed := func() []metav1.Condition {
-		return []metav1.Condition{{Type: kfplacementv1alpha1.ClusterClaimCondTypeCompleted, Status: metav1.ConditionTrue, Reason: "Fulfilled"}}
+		return []metav1.Condition{{Type: kfclusterv1alpha1.ClusterClaimCondTypeCompleted, Status: metav1.ConditionTrue, Reason: "Fulfilled"}}
 	}
-	claim := func(conds []metav1.Condition, provisioned *string) *kfplacementv1alpha1.ClusterClaim {
-		return &kfplacementv1alpha1.ClusterClaim{
-			Status: kfplacementv1alpha1.ClusterClaimStatus{Conditions: conds, ProvisionedClusterName: provisioned},
+	claim := func(conds []metav1.Condition, provisioned *string) *kfclusterv1alpha1.ClusterClaim {
+		return &kfclusterv1alpha1.ClusterClaim{
+			Status: kfclusterv1alpha1.ClusterClaimStatus{Conditions: conds, ProvisionedClusterName: provisioned},
 		}
 	}
 	// A count-of-3 selector with one eligible cluster: a deficit remains.
@@ -219,7 +220,7 @@ func TestClaimReadyToRotate(t *testing.T) {
 
 	testCases := []struct {
 		name    string
-		claim   *kfplacementv1alpha1.ClusterClaim
+		claim   *kfclusterv1alpha1.ClusterClaim
 		outcome *selectorOutcome
 		want    bool
 	}{
@@ -288,21 +289,21 @@ func TestClaimBelongsTo(t *testing.T) {
 		APIGroup: kfplacementv1alpha1.GroupVersion.Group, APIVersion: "v1alpha1",
 		Kind: kfplacementv1alpha1.PlacementPolicyKind, Namespace: "work", Name: "app",
 	}
-	withRef := func(mutate func(r *kfplacementv1alpha1.ObjectReference)) *kfplacementv1alpha1.ClusterClaim {
+	withRef := func(mutate func(r *kfplacementv1alpha1.ObjectReference)) *kfclusterv1alpha1.ClusterClaim {
 		got := ref.DeepCopy()
 		mutate(got)
-		return &kfplacementv1alpha1.ClusterClaim{Spec: kfplacementv1alpha1.ClusterClaimSpec{PlacementPolicyRef: got}}
+		return &kfclusterv1alpha1.ClusterClaim{Spec: kfclusterv1alpha1.ClusterClaimSpec{PlacementPolicyRef: got}}
 	}
 	testCases := []struct {
 		name  string
-		claim *kfplacementv1alpha1.ClusterClaim
+		claim *kfclusterv1alpha1.ClusterClaim
 		want  bool
 	}{
 		{name: "same reference", claim: withRef(func(*kfplacementv1alpha1.ObjectReference) {}), want: true},
 		{name: "another version", claim: withRef(func(r *kfplacementv1alpha1.ObjectReference) { r.APIVersion = "v1" }), want: true},
 		{name: "another group", claim: withRef(func(r *kfplacementv1alpha1.ObjectReference) { r.APIGroup = "other.example.dev" }), want: false},
 		{name: "another name", claim: withRef(func(r *kfplacementv1alpha1.ObjectReference) { r.Name = "other" }), want: false},
-		{name: "no reference", claim: &kfplacementv1alpha1.ClusterClaim{}, want: false},
+		{name: "no reference", claim: &kfclusterv1alpha1.ClusterClaim{}, want: false},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -319,6 +320,9 @@ func TestClaimBelongsTo(t *testing.T) {
 func TestReconcileClaimsNameOccupied(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
 	terms := []kfplacementv1alpha1.ClusterLabelAndPropertySelectorTerm{{MatchLabels: map[string]string{regionLabel: "eastus"}}}
@@ -348,23 +352,23 @@ func TestReconcileClaimsNameOccupied(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			policy := &kfplacementv1alpha1.PlacementPolicy{ObjectMeta: metav1.ObjectMeta{Name: "pp", Namespace: "default"}}
-			occupant := &kfplacementv1alpha1.ClusterClaim{
+			occupant := &kfclusterv1alpha1.ClusterClaim{
 				ObjectMeta: metav1.ObjectMeta{Name: claimName(policy, 0)},
-				Spec:       kfplacementv1alpha1.ClusterClaimSpec{PlacementPolicyRef: tc.occupantRef, ClusterSelectorTerms: terms},
+				Spec:       kfclusterv1alpha1.ClusterClaimSpec{PlacementPolicyRef: tc.occupantRef, ClusterSelectorTerms: terms},
 			}
 			// The API server holds the occupant; the cache has yet to see it, so both its list and
 			// a cached read come back without it.
 			apiServer := fake.NewClientBuilder().WithScheme(scheme).WithObjects(policy, occupant).Build()
 			cache := interceptor.NewClient(apiServer, interceptor.Funcs{
 				List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-					if _, isClaims := list.(*kfplacementv1alpha1.ClusterClaimList); isClaims {
+					if _, isClaims := list.(*kfclusterv1alpha1.ClusterClaimList); isClaims {
 						return nil
 					}
 					return cl.List(ctx, list, opts...)
 				},
 				Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-					if _, isClaim := obj.(*kfplacementv1alpha1.ClusterClaim); isClaim {
-						return apierrors.NewNotFound(kfplacementv1alpha1.GroupVersion.WithResource("clusterclaims").GroupResource(), key.Name)
+					if _, isClaim := obj.(*kfclusterv1alpha1.ClusterClaim); isClaim {
+						return apierrors.NewNotFound(kfclusterv1alpha1.GroupVersion.WithResource("clusterclaims").GroupResource(), key.Name)
 					}
 					return cl.Get(ctx, key, obj, opts...)
 				},
@@ -384,7 +388,7 @@ func TestReconcileClaimsNameOccupied(t *testing.T) {
 				t.Errorf("reconcileClaims() = %d outstanding, want %d", outstanding, tc.wantOutstanding)
 			}
 
-			got := &kfplacementv1alpha1.ClusterClaim{}
+			got := &kfclusterv1alpha1.ClusterClaim{}
 			if err := apiServer.Get(context.Background(), client.ObjectKeyFromObject(occupant), got); err != nil {
 				t.Fatalf("Get(occupant) = %v, want the occupant left in place", err)
 			}
@@ -403,10 +407,13 @@ func TestReconcileClaimsCountsClaimsTheCacheHasYetToShow(t *testing.T) {
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
 	policy := &kfplacementv1alpha1.PlacementPolicy{ObjectMeta: metav1.ObjectMeta{Name: "pp", Namespace: "default"}}
-	lagging := &kfplacementv1alpha1.ClusterClaim{
+	lagging := &kfclusterv1alpha1.ClusterClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: claimName(policy, 0), UID: "lagging-uid"},
-		Spec: kfplacementv1alpha1.ClusterClaimSpec{
+		Spec: kfclusterv1alpha1.ClusterClaimSpec{
 			PlacementPolicyRef:   policyReference(policy),
 			ClusterSelectorTerms: []kfplacementv1alpha1.ClusterLabelAndPropertySelectorTerm{{MatchLabels: map[string]string{regionLabel: "eastus"}}},
 		},
@@ -414,7 +421,7 @@ func TestReconcileClaimsCountsClaimsTheCacheHasYetToShow(t *testing.T) {
 	apiServer := fake.NewClientBuilder().WithScheme(scheme).WithObjects(policy, lagging).Build()
 	cache := interceptor.NewClient(apiServer, interceptor.Funcs{
 		List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			if _, isClaims := list.(*kfplacementv1alpha1.ClusterClaimList); isClaims {
+			if _, isClaims := list.(*kfclusterv1alpha1.ClusterClaimList); isClaims {
 				return nil
 			}
 			return cl.List(ctx, list, opts...)
@@ -434,7 +441,7 @@ func TestReconcileClaimsCountsClaimsTheCacheHasYetToShow(t *testing.T) {
 	if outstanding != 1 {
 		t.Errorf("reconcileClaims() = %d outstanding, want the 1 claim the cache has yet to show", outstanding)
 	}
-	if err := apiServer.Get(context.Background(), client.ObjectKey{Name: claimName(policy, 1)}, &kfplacementv1alpha1.ClusterClaim{}); !apierrors.IsNotFound(err) {
+	if err := apiServer.Get(context.Background(), client.ObjectKey{Name: claimName(policy, 1)}, &kfclusterv1alpha1.ClusterClaim{}); !apierrors.IsNotFound(err) {
 		t.Errorf("Get(selector 1's claim) = %v, want NotFound: a second claim would exceed the budget of one", err)
 	}
 }
@@ -446,9 +453,12 @@ func TestCountUnseenClaims(t *testing.T) {
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
 	policy := &kfplacementv1alpha1.PlacementPolicy{ObjectMeta: metav1.ObjectMeta{Name: "pp", Namespace: "default"}}
-	claim := func(name, uid string, ref *kfplacementv1alpha1.ObjectReference) *kfplacementv1alpha1.ClusterClaim {
-		return &kfplacementv1alpha1.ClusterClaim{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(uid)}, Spec: kfplacementv1alpha1.ClusterClaimSpec{PlacementPolicyRef: ref}}
+	claim := func(name, uid string, ref *kfplacementv1alpha1.ObjectReference) *kfclusterv1alpha1.ClusterClaim {
+		return &kfclusterv1alpha1.ClusterClaim{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(uid)}, Spec: kfclusterv1alpha1.ClusterClaimSpec{PlacementPolicyRef: ref}}
 	}
 	own := policyReference(policy)
 	seen := claim("pp-0", "seen", own)
@@ -458,7 +468,7 @@ func TestCountUnseenClaims(t *testing.T) {
 	r := NewReconciler(apiServer, apiServer, snapshotStub{})
 
 	// The cache shows the seen claim and a predecessor of the unseen one under its name.
-	cached := []kfplacementv1alpha1.ClusterClaim{*seen, *claim("pp-1", "predecessor", own)}
+	cached := []kfclusterv1alpha1.ClusterClaim{*seen, *claim("pp-1", "predecessor", own)}
 	got, err := r.countUnseenClaims(context.Background(), policy, cached)
 	if err != nil {
 		t.Fatalf("countUnseenClaims() = %v, want no error", err)

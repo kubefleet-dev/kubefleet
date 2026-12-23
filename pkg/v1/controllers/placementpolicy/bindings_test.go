@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	kfclusterv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/cluster/v1alpha1"
 	kfplacementv1alpha1 "github.com/kubefleet-dev/kubefleet/apis/kubefleet.dev/placement/v1alpha1"
 	kferrors "github.com/kubefleet-dev/kubefleet/pkg/utils/errors"
 	"github.com/kubefleet-dev/kubefleet/pkg/v1/utils/fieldindexers"
@@ -296,12 +297,12 @@ func withIndexes(b *fake.ClientBuilder) *fake.ClientBuilder {
 		return []string{obj.(kfplacementv1alpha1.PlacementBindingAccessor).GetSpec().PlacementPolicyName}
 	}
 	byPolicyRef := func(obj client.Object) []string {
-		return []string{fieldindexers.ClusterClaimOwnedByPlacementPolicyCustomFieldVal(obj.(*kfplacementv1alpha1.ClusterClaim).Spec.PlacementPolicyRef)}
+		return []string{fieldindexers.ClusterClaimOwnedByPlacementPolicyCustomFieldVal(obj.(*kfclusterv1alpha1.ClusterClaim).Spec.PlacementPolicyRef)}
 	}
 	return b.
 		WithIndex(&kfplacementv1alpha1.PlacementBinding{}, fieldindexers.PlacementBindingOwnedByCustomFieldName, byPolicyName).
 		WithIndex(&kfplacementv1alpha1.ClusterPlacementBinding{}, fieldindexers.PlacementBindingOwnedByCustomFieldName, byPolicyName).
-		WithIndex(&kfplacementv1alpha1.ClusterClaim{}, fieldindexers.ClusterClaimOwnedByPlacementPolicyCustomFieldName, byPolicyRef)
+		WithIndex(&kfclusterv1alpha1.ClusterClaim{}, fieldindexers.ClusterClaimOwnedByPlacementPolicyCustomFieldName, byPolicyRef)
 }
 
 // bindingManagerHeldBy builds a policy whose binding manager role is held by the given
@@ -328,6 +329,9 @@ func TestReconcileBindingsReleasesLeftOverRole(t *testing.T) {
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
 	policy := bindingManagerHeldBy(controllerName)
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(policy).WithStatusSubresource(policy).Build()
 	r := NewReconciler(c, c, snapshotStub{})
@@ -350,6 +354,9 @@ func TestReconcileBindingsReleasesLeftOverRole(t *testing.T) {
 func TestReconcileBindingsBacksOffWhenRoleIsHeld(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
 	policy := bindingManagerHeldBy("rollout-controller")
@@ -375,6 +382,9 @@ func TestReconcileBindingsBacksOffWhenRoleIsHeld(t *testing.T) {
 func TestReconcileBindingsUpdatesSyncStrategy(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
 	policy := bindingManagerHeldBy(controllerName)
@@ -428,6 +438,9 @@ func TestReconcileBindingsWithoutSnapshotLeavesRoleAlone(t *testing.T) {
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
 	policy := bindingManagerHeldBy("rollout-controller")
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(policy).WithStatusSubresource(policy).Build()
 	r := NewReconciler(c, c, snapshotStub{})
@@ -450,6 +463,9 @@ func TestReconcileBindingsWithoutSnapshotLeavesRoleAlone(t *testing.T) {
 func TestReconcileBindingsSettlesATakenName(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
 	testCases := []struct {

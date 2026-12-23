@@ -18,7 +18,6 @@ package v1alpha1
 
 const (
 	// The Kinds of API resource types in this package.
-	ClusterClaimKind                     = "ClusterClaim"
 	PlacementPolicyKind                  = "PlacementPolicy"
 	ClusterPlacementPolicyKind           = "ClusterPlacementPolicy"
 	PlacementBindingKind                 = "PlacementBinding"
