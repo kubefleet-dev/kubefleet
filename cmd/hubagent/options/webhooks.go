@@ -37,6 +37,9 @@ type WebhookAndAdmissionPolicyOptions struct {
 	// webhooks are enabled.
 	ServiceName string
 
+	// WorkWriterUsername is the API server-authenticated username of the hub agent.
+	WorkWriterUsername string
+
 	// Enable the KubeFleet guard rail webhook or not. The guard rail webhook helps guard against
 	// inadvertent modifications to Fleet resources. This option only applies if webhooks are enabled.
 	EnableGuardRail bool
@@ -107,6 +110,13 @@ func (o *WebhookAndAdmissionPolicyOptions) AddFlags(flags *flag.FlagSet) {
 		"webhook-service-name",
 		"fleetwebhook",
 		"The Kubernetes service name for hosting the webhooks. This option only applies if webhooks are enabled.",
+	)
+
+	flags.StringVar(
+		&o.WorkWriterUsername,
+		"work-writer-username",
+		"",
+		"The exact Kubernetes username of the hub agent that creates and updates Work. Required when webhooks are enabled.",
 	)
 
 	flags.BoolVar(

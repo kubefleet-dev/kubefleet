@@ -436,7 +436,7 @@ func TestSyncRole(t *testing.T) {
 								Name:      "fleet-role-mc1",
 								Namespace: namespace1,
 							},
-							Rules: []rbacv1.PolicyRule{utils.FleetClusterRule, utils.FleetPlacementRule, utils.FleetNetworkRule, utils.EventRule, utils.EventsK8sIoRule},
+							Rules: []rbacv1.PolicyRule{utils.FleetClusterRule, utils.FleetPlacementRule, utils.FleetWorkStatusRule, utils.FleetNetworkRule, utils.EventRule, utils.EventsK8sIoRule},
 						}
 						return nil
 					},
@@ -2034,11 +2034,16 @@ func TestHandleDelete(t *testing.T) {
 
 func TestSyncRolePlacementPolicyWorkRule(t *testing.T) {
 	placementRule := rbacv1.PolicyRule{
-		Verbs:     []string{"get", "list", "watch", "update", "patch"},
+		Verbs:     []string{"get", "list", "watch", "update"},
 		APIGroups: []string{placementv1beta1.GroupVersion.Group},
-		Resources: []string{"works", "works/status"},
+		Resources: []string{"works"},
 	}
-	baseRules := []rbacv1.PolicyRule{utils.FleetClusterRule, placementRule, utils.FleetNetworkRule, utils.EventRule, utils.EventsK8sIoRule}
+	placementStatusRule := rbacv1.PolicyRule{
+		Verbs:     []string{"update"},
+		APIGroups: []string{placementv1beta1.GroupVersion.Group},
+		Resources: []string{"works/status"},
+	}
+	baseRules := []rbacv1.PolicyRule{utils.FleetClusterRule, placementRule, placementStatusRule, utils.FleetNetworkRule, utils.EventRule, utils.EventsK8sIoRule}
 	tests := map[string]struct {
 		enabled   bool
 		wantRules []rbacv1.PolicyRule

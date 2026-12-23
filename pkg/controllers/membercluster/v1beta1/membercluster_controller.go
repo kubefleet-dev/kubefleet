@@ -413,7 +413,7 @@ func (r *Reconciler) syncRole(ctx context.Context, mc *clusterv1beta1.MemberClus
 			Namespace:       namespaceName,
 			OwnerReferences: []metav1.OwnerReference{*toOwnerReference(mc)},
 		},
-		Rules: []rbacv1.PolicyRule{utils.FleetClusterRule, utils.FleetPlacementRule, utils.FleetNetworkRule, utils.EventRule, utils.EventsK8sIoRule},
+		Rules: []rbacv1.PolicyRule{utils.FleetClusterRule, utils.FleetPlacementRule, utils.FleetWorkStatusRule, utils.FleetNetworkRule, utils.EventRule, utils.EventsK8sIoRule},
 	}
 	if r.PlacementPolicyAPIsEnabled {
 		expectedRole.Rules = append(expectedRole.Rules, utils.FleetPlacementPolicyWorkRule)

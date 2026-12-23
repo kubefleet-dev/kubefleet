@@ -47,11 +47,14 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
+	placementv1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/cmd/hubagent/options"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/writefile"
@@ -65,6 +68,7 @@ import (
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/pod"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/replicaset"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/resourceoverride"
+	"github.com/kubefleet-dev/kubefleet/pkg/webhook/work"
 
 	fleetnetworkingv1alpha1 "go.goms.io/fleet-networking/api/v1alpha1"
 )
@@ -149,6 +153,10 @@ func AddToManager(m manager.Manager, config *Config) error {
 			return err
 		}
 	}
+	m.GetWebhookServer().Register(work.ValidationPath, &admission.Webhook{Handler: &work.Validator{
+		HubUsername:    config.workWriterUsername,
+		MemberClusters: m.GetAPIReader(),
+	}})
 	AddToManagerMemberclusterValidator(m, config.networkingAgentsEnabled)
 	return AddToManagerFleetResourceValidator(m, config.whiteListedUsers, config.denyModifyMemberClusterLabels)
 }
@@ -169,6 +177,7 @@ type Config struct {
 
 	enableGuardRail bool
 
+	workWriterUsername            string
 	denyModifyMemberClusterLabels bool
 	enableWorkload                bool
 	enablePDBs                    bool
@@ -197,7 +206,11 @@ func NewWebhookConfig(
 	webhookCertName string,
 	whiteListedUsers []string,
 	networkingAgentsEnabled bool,
+	workWriterUsername string,
 ) (*Config, error) {
+	if strings.TrimSpace(workWriterUsername) == "" || workWriterUsername == "system:anonymous" {
+		return nil, errors.New("--work-writer-username must specify the authenticated hub Work writer")
+	}
 	// We assume the Pod namespace should be passed to env through downward API in the Pod spec.
 	namespace := os.Getenv("POD_NAMESPACE")
 	if namespace == "" {
@@ -211,6 +224,7 @@ func NewWebhookConfig(
 		serviceURL:                    fmt.Sprintf("https://%s.%s.svc.cluster.local:%d", webhookServiceName, namespace, port),
 		clientConnectionType:          clientConnectionType,
 		enableGuardRail:               enableGuardRail,
+		workWriterUsername:            workWriterUsername,
 		denyModifyMemberClusterLabels: denyModifyMemberClusterLabels,
 		enableWorkload:                enableWorkload,
 		enablePDBs:                    enablePDBs,
@@ -259,7 +273,8 @@ func NewWebhookConfigFromOptions(mgr manager.Manager, opts *options.Options, web
 		opts.WebhookAndAdmissionPolicyOpts.UseCertManager,
 		FleetWebhookCertName,
 		whiteListedUsers,
-		opts.ClusterMgmtOpts.NetworkingAgentsEnabled)
+		opts.ClusterMgmtOpts.NetworkingAgentsEnabled,
+		opts.WebhookAndAdmissionPolicyOpts.WorkWriterUsername)
 }
 
 func (w *Config) Start(ctx context.Context) error {
@@ -441,16 +456,27 @@ func (w *Config) createValidatingWebhookConfiguration(ctx context.Context, webho
 		if !apierrors.IsAlreadyExists(err) {
 			return err
 		}
-		klog.V(2).InfoS("validating webhook configuration exists, need to overwrite", "name", configName)
-		// Here we simply use delete/create pattern to implement full overwrite
-		if err := w.mgr.GetClient().Delete(ctx, &validatingWebhookConfig); err != nil {
-			return err
-		}
-		if err = w.mgr.GetClient().Create(ctx, &validatingWebhookConfig); err != nil {
-			return err
-		}
-		klog.V(2).InfoS("successfully overwritten validating webhook configuration", "name", configName)
-		return nil
+		// Keep the configuration installed while reconciling it; deleting it would briefly
+		// let Work writes bypass admission.
+		return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+			var current admv1.ValidatingWebhookConfiguration
+			if err := w.mgr.GetAPIReader().Get(ctx, client.ObjectKey{Name: configName}, &current); err != nil {
+				return err
+			}
+			desired := validatingWebhookConfig.DeepCopy()
+			desired.ResourceVersion = current.ResourceVersion
+			if w.useCertManager && current.Annotations["cert-manager.io/inject-ca-from"] == annotations["cert-manager.io/inject-ca-from"] {
+				for i := range desired.Webhooks {
+					for _, existing := range current.Webhooks {
+						if desired.Webhooks[i].Name == existing.Name {
+							desired.Webhooks[i].ClientConfig.CABundle = existing.ClientConfig.CABundle
+							break
+						}
+					}
+				}
+			}
+			return w.mgr.GetClient().Update(ctx, desired)
+		})
 	}
 	klog.V(2).InfoS("successfully created validating webhook configuration", "name", configName)
 	return nil
@@ -458,7 +484,18 @@ func (w *Config) createValidatingWebhookConfiguration(ctx context.Context, webho
 
 // buildValidatingWebHooks returns a slice of fleet validating webhook objects.
 func (w *Config) buildFleetValidatingWebhooks() []admv1.ValidatingWebhook {
-	var webHooks []admv1.ValidatingWebhook
+	webHooks := []admv1.ValidatingWebhook{{
+		Name:                    "fleet.work.validating",
+		ClientConfig:            w.createClientConfig(work.ValidationPath),
+		FailurePolicy:           &failFailurePolicy,
+		SideEffects:             &sideEffortsNone,
+		AdmissionReviewVersions: admissionReviewVersions,
+		Rules: []admv1.RuleWithOperations{{
+			Operations: []admv1.OperationType{admv1.Create, admv1.Update},
+			Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{placementv1.GroupVersion.Version, placementv1beta1.GroupVersion.Version}, []string{workResourceName}, &namespacedScope),
+		}},
+		TimeoutSeconds: longWebhookTimeout,
+	}}
 
 	// When enableWorkload is true, skip pod and replicaset validating webhooks to allow workloads
 	if !w.enableWorkload {
@@ -722,7 +759,7 @@ func (w *Config) buildFleetGuardRailValidatingWebhooks() []admv1.ValidatingWebho
 		},
 		admv1.RuleWithOperations{
 			Operations: cuOperations,
-			Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{placementv1beta1.GroupVersion.Version}, []string{workResourceName, workResourceName + "/status"}, &namespacedScope),
+			Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{placementv1beta1.GroupVersion.Version}, []string{workResourceName + "/status"}, &namespacedScope),
 		},
 		admv1.RuleWithOperations{
 			Operations: cuOperations,
@@ -997,8 +1034,8 @@ func bindWebhookConfigToFleetSystem(ctx context.Context, k8Client client.Client,
 	}
 
 	ownerRef := metav1.OwnerReference{
-		APIVersion:         fleetNs.GroupVersionKind().GroupVersion().String(),
-		Kind:               fleetNs.Kind,
+		APIVersion:         corev1.SchemeGroupVersion.String(),
+		Kind:               "Namespace",
 		Name:               fleetNs.GetName(),
 		UID:                fleetNs.GetUID(),
 		BlockOwnerDeletion: new(false),

@@ -35,12 +35,15 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/pkg/admissionpolicymanager"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/validation"
+	"github.com/kubefleet-dev/kubefleet/test/e2e/framework"
 
 	fleetnetworkingv1alpha1 "go.goms.io/fleet-networking/api/v1alpha1"
 )
@@ -643,7 +646,22 @@ var _ = Describe("fleet guard rail tests for IMC UPDATE operation, in fleet-memb
 	})
 })
 
-var _ = Describe("fleet guard rail for UPDATE work operations, in fleet prefixed namespace with user not in MC identity", Serial, Ordered, func() {
+func workServiceAccountClient(name string) client.Client {
+	config, err := framework.GetClientConfig(hubCluster).ClientConfig()
+	Expect(err).To(Succeed())
+	config.Impersonate = rest.ImpersonationConfig{UserName: fmt.Sprintf("system:serviceaccount:%s:%s", fleetSystemNS, name)}
+	c, err := client.New(config, client.Options{Scheme: scheme, Mapper: hubCluster.RestMapper})
+	Expect(err).To(Succeed())
+	return c
+}
+
+func hubWorkWriter() client.Client {
+	var deployment appsv1.Deployment
+	Expect(hubClient.Get(ctx, types.NamespacedName{Namespace: fleetSystemNS, Name: "hub-agent"}, &deployment)).To(Succeed())
+	return workServiceAccountClient(deployment.Spec.Template.Spec.ServiceAccountName)
+}
+
+var _ = Describe("Work admission for a user not assigned to the member cluster", Serial, Ordered, func() {
 	mcName := fmt.Sprintf(mcNameTemplate, GinkgoParallelProcess())
 	imcNamespace := fmt.Sprintf(utils.NamespaceNameFormat, mcName)
 	workName := fmt.Sprintf(workNamespaceNameTemplate, GinkgoParallelProcess())
@@ -651,7 +669,7 @@ var _ = Describe("fleet guard rail for UPDATE work operations, in fleet prefixed
 	BeforeAll(func() {
 		createMemberCluster(mcName, testIdentity, nil, map[string]string{fleetClusterResourceIDAnnotationKey: clusterID1})
 		checkInternalMemberClusterExists(mcName, imcNamespace)
-		createWorkResource(workName, imcNamespace)
+		createWorkResource(hubWorkWriter(), workName, imcNamespace)
 	})
 
 	AfterAll(func() {
@@ -696,7 +714,7 @@ var _ = Describe("fleet guard rail for UPDATE work operations, in fleet prefixed
 			},
 		}
 		By(fmt.Sprintf("expecting denial of operation CREATE of Work %s/%s", workName, imcNamespace))
-		Expect(checkIfStatusErrorWithMessage(impersonateHubClient.Create(ctx, &w), fmt.Sprintf(validation.ResourceDeniedFormat, testUser, utils.GenerateGroupString(testGroups), admissionv1.Create, &workGVK, "", types.NamespacedName{Name: w.Name, Namespace: w.Namespace}))).Should(Succeed())
+		Expect(checkIfStatusErrorWithMessage(impersonateHubClient.Create(ctx, &w), "only the hub Work writer may create or update Work")).Should(Succeed())
 	})
 
 	It("should deny UPDATE operation on work CR status for user not in MC identity", func() {
@@ -734,32 +752,34 @@ var _ = Describe("fleet guard rail for UPDATE work operations, in fleet prefixed
 	})
 })
 
-var _ = Describe("fleet guard rail for UPDATE work operations, in fleet prefixed namespace with user in MC identity", Serial, Ordered, func() {
+var _ = Describe("Work admission for the assigned member and hub writer", Serial, Ordered, func() {
 	mcName := fmt.Sprintf(mcNameTemplate, GinkgoParallelProcess())
 	imcNamespace := fmt.Sprintf(utils.NamespaceNameFormat, mcName)
 	workName := fmt.Sprintf(workNamespaceNameTemplate, GinkgoParallelProcess())
+	var writer, member client.Client
 
 	BeforeAll(func() {
 		createMemberCluster(mcName, testUser, nil, map[string]string{fleetClusterResourceIDAnnotationKey: clusterID1})
 		checkInternalMemberClusterExists(mcName, imcNamespace)
-		createWorkResource(workName, imcNamespace)
+		writer = hubWorkWriter()
+		member = workServiceAccountClient(testUser)
+		createWorkResource(writer, workName, imcNamespace)
 	})
 
 	AfterAll(func() {
 		ensureMemberClusterAndRelatedResourcesDeletion(mcName)
 	})
 
-	It("should allow UPDATE operation on work CR for user in MC identity", func() {
-		Eventually(func(g Gomega) error {
-			var w placementv1beta1.Work
-			err := hubClient.Get(ctx, types.NamespacedName{Name: workName, Namespace: imcNamespace}, &w)
-			if err != nil {
-				return err
-			}
-			w.SetLabels(map[string]string{testKey: testValue})
-			By("expecting successful UPDATE of work")
-			return impersonateHubClient.Update(ctx, &w)
-		}, eventuallyDuration, eventuallyInterval).Should(Succeed())
+	It("should allow the member to update only the cleanup finalizer", func() {
+		var w placementv1beta1.Work
+		Expect(member.Get(ctx, types.NamespacedName{Name: workName, Namespace: imcNamespace}, &w)).To(Succeed())
+		w.Finalizers = append(w.Finalizers, placementv1beta1.WorkFinalizer)
+		Expect(member.Update(ctx, &w)).To(Succeed())
+		w.Finalizers = nil
+		w.SetLabels(map[string]string{testKey: testValue})
+		Expect(checkIfStatusErrorWithMessage(member.Update(ctx, &w), "only the hub Work writer may update Work fields other than the cleanup finalizer")).To(Succeed())
+		w.Labels = nil
+		Expect(member.Update(ctx, &w)).To(Succeed())
 	})
 
 	It("should allow UPDATE operation on work CR status for user in MC identity", func() {
@@ -781,11 +801,11 @@ var _ = Describe("fleet guard rail for UPDATE work operations, in fleet prefixed
 				},
 			}
 			By("expecting successful UPDATE of work Status")
-			return impersonateHubClient.Status().Update(ctx, &w)
+			return member.Status().Update(ctx, &w)
 		}, eventuallyDuration, eventuallyInterval).Should(Succeed())
 	})
 
-	It("should allow UPDATE operation on work CR spec for user in system:masters group", func() {
+	It("should allow the exact hub writer to update the Work spec", func() {
 		Eventually(func(g Gomega) error {
 			var w placementv1beta1.Work
 			err := hubClient.Get(ctx, types.NamespacedName{Name: workName, Namespace: imcNamespace}, &w)
@@ -794,7 +814,7 @@ var _ = Describe("fleet guard rail for UPDATE work operations, in fleet prefixed
 			}
 			w.Spec.Workload.Manifests = []placementv1beta1.Manifest{}
 			By("expecting successful UPDATE of work Spec")
-			return hubClient.Update(ctx, &w)
+			return writer.Update(ctx, &w)
 		}, eventuallyDuration, eventuallyInterval).Should(Succeed())
 	})
 })

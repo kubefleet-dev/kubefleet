@@ -119,16 +119,12 @@ rules:
     resources: ["roles", "rolebindings"]
     verbs: ["get", "list", "watch", "create", "update", "bind", "escalate"]
 
-  # Webhook configuration management. Split into two rules: reads and creates
+  # Webhook configuration management: reads and creates
   # must be cluster-wide (list/watch are required because checkMutatingWebhookCABundle
   # / checkValidatingWebhookCABundle read via the controller-runtime cached
   # client, which starts an informer on first Get; create cannot be scoped by
   # resourceNames because the RBAC authorizer sees no name on POST requests),
-  # but delete is scoped to the three fleet-owned webhook configurations. This
-  # prevents a compromised hub-agent from deleting unrelated admission
-  # controllers as a DoS vector. update/patch are intentionally omitted —
-  # webhook configs are always replaced wholesale via delete+create (see
-  # createMutatingWebhookConfiguration), never modified in place.
+  # but writes to existing configurations are scoped to the Fleet-owned names.
   - apiGroups: ["admissionregistration.k8s.io"]
     resources: ["validatingwebhookconfigurations", "mutatingwebhookconfigurations"]
     verbs: ["get", "list", "watch", "create"]
@@ -139,6 +135,13 @@ rules:
       - fleet-validating-webhook-configuration
       - fleet-guard-rail-webhook-configuration
     verbs: ["delete"]
+  # Update validation in place so protected writes cannot bypass admission during reconciliation.
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingwebhookconfigurations"]
+    resourceNames:
+      - fleet-validating-webhook-configuration
+      - fleet-guard-rail-webhook-configuration
+    verbs: ["update"]
   
   # Admission policies management. If the admission policy manager is enabled, the hub agent
   # will install/uninstall validating admission policies and bindings based on user-provided configuration.
