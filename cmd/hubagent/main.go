@@ -22,7 +22,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -269,12 +268,6 @@ func main() {
 
 		if err := policyMgr.Start(ctx); err != nil {
 			klog.ErrorS(err, "failed to start the admission policy manager")
-			exitWithErrorFunc()
-		}
-
-		placementWriters := strings.Split(opts.WebhookAndAdmissionPolicyOpts.GuardRailWhitelistedUsers, ",")
-		if err := admissionpolicymanager.EnsurePlacementWriteProtection(ctx, hubUncachedClient, placementWriters); err != nil {
-			klog.ErrorS(err, "failed to install placement write protection")
 			exitWithErrorFunc()
 		}
 	}

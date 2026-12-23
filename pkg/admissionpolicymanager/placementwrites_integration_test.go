@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	admv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -36,6 +37,7 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
+	"sigs.k8s.io/yaml"
 
 	placementv1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
@@ -94,20 +96,36 @@ func TestPlacementWriteProtection(t *testing.T) {
 		return c
 	}
 	hub, member := as(hubUsername), as(memberUsername)
-	for _, ns := range []string{utils.FleetSystemNamespace, namespace, "other"} {
+	for _, ns := range []string{namespace, "other"} {
 		must(admin.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}))
 	}
 
-	must(EnsurePlacementWriteProtection(ctx, admin, []string{hubUsername}))
+	policyManager, err := New(admin, DefaultPolicyGeneratorConfigsForV0APIs)
+	must(err)
+	must(policyManager.Start(ctx))
 	beta := &placementv1beta1.Work{ObjectMeta: metav1.ObjectMeta{Name: "work-beta", Namespace: namespace}}
 	stable := &placementv1.Work{ObjectMeta: metav1.ObjectMeta{Name: "work-v1", Namespace: namespace}}
 	// Wait for the policy and binding to reach the API server's admission cache.
 	must(wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 10*time.Second, true, func(ctx context.Context) (bool, error) {
-		err := member.Create(ctx, beta.DeepCopy(), client.DryRunAll)
+		err := hub.Create(ctx, beta.DeepCopy(), client.DryRunAll)
 		if policyDenied(err) {
 			return true, nil
 		}
 		return false, err
+	}))
+	must(as("oncall", "kubeadm:cluster-admins").Create(ctx, beta.DeepCopy(), client.DryRunAll))
+
+	var policyConfigs PolicyGeneratorConfigs
+	must(yaml.Unmarshal([]byte("protectPlacementInternals:\n  WhitelistedUsernames:\n    - "+hubUsername+"\n"), &policyConfigs))
+	policyManager, err = New(admin, &policyConfigs)
+	must(err)
+	must(policyManager.Start(ctx))
+	must(wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 10*time.Second, true, func(ctx context.Context) (bool, error) {
+		err := hub.Create(ctx, beta.DeepCopy(), client.DryRunAll)
+		if policyDenied(err) {
+			return false, nil
+		}
+		return err == nil, err
 	}))
 	must(hub.Create(ctx, beta))
 	must(hub.Create(ctx, stable))
@@ -159,6 +177,15 @@ func TestPlacementWriteProtection(t *testing.T) {
 	}
 
 	testBindingAndSnapshotWrites(t, hub, member, as("system:serviceaccount:kube-system:generic-garbage-collector"), clusterName, namespace)
+
+	policyManager, err = New(admin, &PolicyGeneratorConfigs{})
+	must(err)
+	must(policyManager.Start(ctx))
+	for _, obj := range []client.Object{&admv1.ValidatingAdmissionPolicy{}, &admv1.ValidatingAdmissionPolicyBinding{}} {
+		if err := admin.Get(ctx, client.ObjectKey{Name: placementWritePolicyName}, obj); !apierrors.IsNotFound(err) {
+			t.Errorf("Get(%T, %s) after removing generator = %v, want not found", obj, placementWritePolicyName, err)
+		}
+	}
 }
 
 func policyDenied(err error) bool {

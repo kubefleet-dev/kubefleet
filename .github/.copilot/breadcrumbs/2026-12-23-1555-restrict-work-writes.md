@@ -1,5 +1,11 @@
 # Restrict stable Work writes to the hub agent
 
+## Approved generator refactor
+
+Register placement write protection in the normal policy manager lifecycle. The built-in defaults allow the existing admin groups but do not allowlist any usernames. Deployments using a non-admin hub identity must configure its exact username in the policy file. Preserve the existing cleanup exceptions and cover configuration wiring in envtest and the Kind fixture.
+
+Implemented as `protectPlacementInternals` with `WhitelistedUsernames`; removed the standalone installer and its special labels and ownership. Envtest verified default denial of the hub service account, authorization after loading its username from YAML, and cleanup when the generator is omitted. Race tests, `make reviewable`, and Helm lint/render passed. The full Kind E2E suite was not run locally.
+
 ## Approved scope
 
 Protect `works.placement.kubernetes-fleet.io` in both served versions without depending on kubefleet-dev/kubefleet#1107. Leave scope records, migration, experimental Work, and member-side manifest validation out of this change.

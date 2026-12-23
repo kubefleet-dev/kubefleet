@@ -68,9 +68,7 @@ func addManagedByPartOfAndComponentLabels(obj metav1.Object) {
 
 	labels[VAPManagedByKubeFleetLabelKey] = VAPManagedByKubeFleetLabelValue
 	labels[VAPPartOfKubeFleetLabelKey] = VAPPartOfKubeFleetLabelValue
-	if labels[VAPComponentKubeFleetLabelKey] == "" {
-		labels[VAPComponentKubeFleetLabelKey] = VAPComponentAdmissionPolicyManagerLabelValue
-	}
+	labels[VAPComponentKubeFleetLabelKey] = VAPComponentAdmissionPolicyManagerLabelValue
 	obj.SetLabels(labels)
 }
 

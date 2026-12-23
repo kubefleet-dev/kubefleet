@@ -17,23 +17,15 @@ limitations under the License.
 package admissionpolicymanager
 
 import (
-	"context"
-	"fmt"
-
 	admv1 "k8s.io/api/admissionregistration/v1"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 )
 
-const (
-	placementWritePolicyName = "fleet-protect-placement-internals"
-	placementWriteComponent  = "placement-write-protection"
-)
+const placementWritePolicyName = "fleet-protect-placement-internals"
 
 // workCleanupFinalizerOnlyCEL matches Work updates that only add or remove the cleanup finalizer.
 const workCleanupFinalizerOnlyCEL = `object.metadata.?finalizers.orValue([]).exists(f, f == "` + placementv1beta1.WorkFinalizer + `") !=
@@ -45,37 +37,22 @@ const workCleanupFinalizerOnlyCEL = `object.metadata.?finalizers.orValue([]).exi
 	object.metadata.?annotations == oldObject.metadata.?annotations &&
 	object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences`
 
-type placementWritePolicy struct {
-	writers []string
-	owner   metav1.OwnerReference
+// PlacementWriteValidatingAdmissionPolicyGenerator protects Fleet's internal placement objects.
+type PlacementWriteValidatingAdmissionPolicyGenerator struct {
+	WhitelistedUsernames []string
 }
 
-// EnsurePlacementWriteProtection installs the policy independently of user-provided policy manager configuration.
-func EnsurePlacementWriteProtection(ctx context.Context, c client.Client, writers []string) error {
-	var ns corev1.Namespace
-	if err := c.Get(ctx, client.ObjectKey{Name: utils.FleetSystemNamespace}, &ns); err != nil {
-		return fmt.Errorf("identify owner of placement write policy: %w", err)
-	}
-	g := &placementWritePolicy{
-		writers: writers,
-		owner:   *metav1.NewControllerRef(&ns, corev1.SchemeGroupVersion.WithKind("Namespace")),
-	}
-	g.owner.BlockOwnerDeletion = nil
-	m := PolicyManager{
-		Client:                  c,
-		enabledPolicyGenerators: map[string]ValidatingAdmissionPolicyGenerator{g.Name(): g},
-	}
-	_, _, err := m.createOrUpdatePoliciesAndBindingsForEnabledGenerators(ctx)
-	return err
+func (g *PlacementWriteValidatingAdmissionPolicyGenerator) Name() string {
+	return placementWritePolicyName
 }
 
-func (g *placementWritePolicy) Name() string { return placementWritePolicyName }
+func (g *PlacementWriteValidatingAdmissionPolicyGenerator) Validate() error {
+	return validateCELStringLiterals(g.WhitelistedUsernames...)
+}
 
-func (g *placementWritePolicy) Validate() error { return validateCELStringLiterals(g.writers...) }
-
-func (g *placementWritePolicy) PoliciesWithBindings() ([]PolicyWithBindings, error) {
+func (g *PlacementWriteValidatingAdmissionPolicyGenerator) PoliciesWithBindings() ([]PolicyWithBindings, error) {
 	trusted := LogicalOr(isFromUserGroup(adminUserGroup), isFromUserGroup(kubeadmAdminUserGroup))
-	for _, writer := range g.writers {
+	for _, writer := range g.WhitelistedUsernames {
 		trusted.Add(isFromUsername(writer))
 	}
 	// The garbage collector and namespace controller must be able to delete dependents.
@@ -105,16 +82,9 @@ func (g *placementWritePolicy) PoliciesWithBindings() ([]PolicyWithBindings, err
 			},
 		}}
 	}
-	metadata := func(name string) metav1.ObjectMeta {
-		return metav1.ObjectMeta{
-			Name:            name,
-			Labels:          map[string]string{VAPComponentKubeFleetLabelKey: placementWriteComponent},
-			OwnerReferences: []metav1.OwnerReference{g.owner},
-		}
-	}
 	return []PolicyWithBindings{{
 		Policy: &admv1.ValidatingAdmissionPolicy{
-			ObjectMeta: metadata(placementWritePolicyName),
+			ObjectMeta: metav1.ObjectMeta{Name: placementWritePolicyName},
 			Spec: admv1.ValidatingAdmissionPolicySpec{
 				FailurePolicy: ptr.To(admv1.Fail),
 				MatchConstraints: &admv1.MatchResources{
@@ -133,7 +103,7 @@ func (g *placementWritePolicy) PoliciesWithBindings() ([]PolicyWithBindings, err
 			},
 		},
 		Bindings: []*admv1.ValidatingAdmissionPolicyBinding{{
-			ObjectMeta: metadata(placementWritePolicyName),
+			ObjectMeta: metav1.ObjectMeta{Name: placementWritePolicyName},
 			Spec: admv1.ValidatingAdmissionPolicyBindingSpec{
 				PolicyName:        placementWritePolicyName,
 				ValidationActions: []admv1.ValidationAction{admv1.Deny},
