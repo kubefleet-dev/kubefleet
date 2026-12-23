@@ -17,6 +17,8 @@ limitations under the License.
 package admissionpolicymanager
 
 import (
+	"fmt"
+
 	admv1 "k8s.io/api/admissionregistration/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -26,16 +28,6 @@ import (
 )
 
 const placementWritePolicyName = "fleet-protect-placement-internals"
-
-// workCleanupFinalizerOnlyCEL matches Work updates that only add or remove the cleanup finalizer.
-const workCleanupFinalizerOnlyCEL = `object.metadata.?finalizers.orValue([]).exists(f, f == "` + placementv1beta1.WorkFinalizer + `") !=
-	oldObject.metadata.?finalizers.orValue([]).exists(f, f == "` + placementv1beta1.WorkFinalizer + `") &&
-	object.metadata.?finalizers.orValue([]).filter(f, f != "` + placementv1beta1.WorkFinalizer + `") ==
-	oldObject.metadata.?finalizers.orValue([]).filter(f, f != "` + placementv1beta1.WorkFinalizer + `") &&
-	object.?spec == oldObject.?spec &&
-	object.metadata.?labels == oldObject.metadata.?labels &&
-	object.metadata.?annotations == oldObject.metadata.?annotations &&
-	object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences`
 
 // PlacementWriteValidatingAdmissionPolicyGenerator protects Fleet's internal placement objects.
 type PlacementWriteValidatingAdmissionPolicyGenerator struct {
@@ -48,6 +40,19 @@ func (g *PlacementWriteValidatingAdmissionPolicyGenerator) Name() string {
 
 func (g *PlacementWriteValidatingAdmissionPolicyGenerator) Validate() error {
 	return validateCELStringLiterals(g.WhitelistedUsernames...)
+}
+
+func workCleanupFinalizerOnly() CELExprTreeNode {
+	return LogicalAnd(
+		RawCELExpr(fmt.Sprintf(`object.metadata.?finalizers.orValue([]).exists(f, f == "%[1]s") !=
+			oldObject.metadata.?finalizers.orValue([]).exists(f, f == "%[1]s")`, placementv1beta1.WorkFinalizer)),
+		RawCELExpr(fmt.Sprintf(`object.metadata.?finalizers.orValue([]).filter(f, f != "%[1]s") ==
+			oldObject.metadata.?finalizers.orValue([]).filter(f, f != "%[1]s")`, placementv1beta1.WorkFinalizer)),
+		RawCELExpr(`object.?spec == oldObject.?spec`),
+		RawCELExpr(`object.metadata.?labels == oldObject.metadata.?labels`),
+		RawCELExpr(`object.metadata.?annotations == oldObject.metadata.?annotations`),
+		RawCELExpr(`object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences`),
+	)
 }
 
 func (g *PlacementWriteValidatingAdmissionPolicyGenerator) PoliciesWithBindings() ([]PolicyWithBindings, error) {
@@ -63,15 +68,17 @@ func (g *PlacementWriteValidatingAdmissionPolicyGenerator) PoliciesWithBindings(
 	))
 	// Member agents toggle the Work cleanup finalizer; per-namespace member RBAC limits who can do so.
 	memberCleanup := LogicalAnd(
-		RawCELExpr(`request.operation == "UPDATE" && request.resource.resource == "works"`),
+		RawCELExpr(`request.operation == "UPDATE"`),
+		RawCELExpr(`request.resource.resource == "works"`),
 		isInNamespaceWithPrefix(utils.FleetMemberNamespacePrefix),
-		RawCELExpr(workCleanupFinalizerOnlyCEL),
+		workCleanupFinalizerOnly(),
 	)
 	allowed := LogicalOr(trusted, cleanup, memberCleanup)
 	expression, err := allowed.Build()
 	if err != nil {
 		return nil, err
 	}
+
 	rule := func(operations []admv1.OperationType, resources ...string) admv1.NamedRuleWithOperations {
 		return admv1.NamedRuleWithOperations{RuleWithOperations: admv1.RuleWithOperations{
 			Operations: operations,
