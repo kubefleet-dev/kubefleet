@@ -54,9 +54,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
-	placementv1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/cmd/hubagent/options"
+	"github.com/kubefleet-dev/kubefleet/pkg/admissionpolicymanager"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/writefile"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/clusterresourceoverride"
 	"github.com/kubefleet-dev/kubefleet/pkg/webhook/clusterresourceplacement"
@@ -340,12 +340,9 @@ func (w *Config) checkValidatingWebhookCABundle(ctx context.Context, cl client.C
 	return nil
 }
 
-// createFleetWebhookConfiguration creates the ValidatingWebhookConfiguration object for the webhook.
+// createFleetWebhookConfiguration installs the remaining webhook configurations from the leader.
 func (w *Config) createFleetWebhookConfiguration(ctx context.Context) error {
 	if err := w.createMutatingWebhookConfiguration(ctx, w.buildFleetMutatingWebhooks(), fleetMutatingWebhookCfgName); err != nil {
-		return err
-	}
-	if err := w.createValidatingWebhookConfiguration(ctx, w.buildFleetValidatingWebhooks(), fleetValidatingWebhookCfgName); err != nil {
 		return err
 	}
 	if w.enableGuardRail {
@@ -354,6 +351,11 @@ func (w *Config) createFleetWebhookConfiguration(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// InstallFleetValidatingWebhooks registers the validators before the placement policy enables the Work exception.
+func (w *Config) InstallFleetValidatingWebhooks(ctx context.Context) error {
+	return w.createValidatingWebhookConfiguration(ctx, w.buildFleetValidatingWebhooks(), fleetValidatingWebhookCfgName)
 }
 
 // buildWebhookAnnotations creates annotations for webhook configurations.
@@ -441,7 +443,7 @@ func (w *Config) createValidatingWebhookConfiguration(ctx context.Context, webho
 
 	// We need to ensure this webhook configuration is garbage collected if Fleet is uninstalled from the cluster.
 	// Since the fleet-system namespace is a prerequisite for core Fleet components, we bind to this namespace.
-	if err := bindWebhookConfigToFleetSystem(ctx, w.mgr.GetClient(), &validatingWebhookConfig); err != nil {
+	if err := bindWebhookConfigToFleetSystem(ctx, w.mgr.GetAPIReader(), &validatingWebhookConfig); err != nil {
 		return err
 	}
 
@@ -484,8 +486,12 @@ func (w *Config) buildFleetValidatingWebhooks() []admv1.ValidatingWebhook {
 		SideEffects:             &sideEffortsNone,
 		AdmissionReviewVersions: admissionReviewVersions,
 		Rules: []admv1.RuleWithOperations{{
-			Operations: []admv1.OperationType{admv1.Create, admv1.Update},
-			Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{placementv1.GroupVersion.Version, placementv1beta1.GroupVersion.Version}, []string{workResourceName}, &namespacedScope),
+			Operations: []admv1.OperationType{admv1.Update},
+			Rule:       createRule([]string{placementv1beta1.GroupVersion.Group}, []string{"*"}, []string{workResourceName}, &namespacedScope),
+		}},
+		MatchConditions: []admv1.MatchCondition{{
+			Name:       "cleanup-finalizer-changed",
+			Expression: admissionpolicymanager.WorkCleanupFinalizerChangedCEL,
 		}},
 		TimeoutSeconds: longWebhookTimeout,
 	}}
@@ -1020,7 +1026,7 @@ func genCertAndKeyFile(certData, keyData []byte, certDir string) error {
 }
 
 // bindWebhookConfigToFleetSystem sets the OwnerReference of the argued ValidatingWebhookConfiguration to the cluster scoped fleet-system namespace.
-func bindWebhookConfigToFleetSystem(ctx context.Context, k8Client client.Client, validatingWebhookConfig *admv1.ValidatingWebhookConfiguration) error {
+func bindWebhookConfigToFleetSystem(ctx context.Context, k8Client client.Reader, validatingWebhookConfig *admv1.ValidatingWebhookConfiguration) error {
 	var fleetNs corev1.Namespace
 	if err := k8Client.Get(ctx, client.ObjectKey{Name: "fleet-system"}, &fleetNs); err != nil {
 		return err

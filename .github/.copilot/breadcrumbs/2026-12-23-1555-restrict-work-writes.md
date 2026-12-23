@@ -15,3 +15,14 @@ Protect `works.placement.kubernetes-fleet.io` in both served versions without de
 - Envtest verified hub writes, non-hub denial, cleanup-only updates, missing-member denial, status isolation, certificate bundle preservation, and fail-closed admission.
 - Focused RBAC and configuration tests, `make reviewable`, and Helm lint passed. Hub and E2E test code compiled; the full Kind suite was not run.
 - Helm renders the hub Deployment's service account as the writer, and E2E setup provisions separate member service accounts and credentials.
+
+## Approved revision
+
+- Install fail-closed admission policy and binding at hub startup regardless of the optional policy-manager setting. Cover stable Work and both scopes of resource bindings and snapshots; keep experimental APIs out of scope.
+- Restrict the Work webhook to cleanup-finalizer changes. Install the baseline policy first, then the webhook configuration, then enable the exception. Keep the exception disabled when webhooks are off.
+- Verify admission denials using identities with sufficient RBAC, including writes during a Work webhook outage.
+
+## Revision verification
+
+- Envtest covers both Work versions and all served versions of the four binding and snapshot APIs, including binding and snapshot status, collection deletion, and the narrow garbage collection exception.
+- `make reviewable` and Helm lint passed. The full Kind E2E suite was not run.

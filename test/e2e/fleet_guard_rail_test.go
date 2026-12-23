@@ -714,7 +714,7 @@ var _ = Describe("Work admission for a user not assigned to the member cluster",
 			},
 		}
 		By(fmt.Sprintf("expecting denial of operation CREATE of Work %s/%s", workName, imcNamespace))
-		Expect(checkIfStatusErrorWithMessage(impersonateHubClient.Create(ctx, &w), "only the hub Work writer may create or update Work")).Should(Succeed())
+		Expect(checkIfStatusErrorWithMessage(impersonateHubClient.Create(ctx, &w), "only trusted writers may modify Fleet placement internals")).Should(Succeed())
 	})
 
 	It("should deny UPDATE operation on work CR status for user not in MC identity", func() {
@@ -748,7 +748,7 @@ var _ = Describe("Work admission for a user not assigned to the member cluster",
 		var w placementv1beta1.Work
 		Expect(hubClient.Get(ctx, types.NamespacedName{Name: workName, Namespace: imcNamespace}, &w)).Should(Succeed())
 		By("expecting denial of operation DELETE of work")
-		Expect(checkIfStatusErrorWithMessage(impersonateHubClient.Delete(ctx, &w), fmt.Sprintf(validation.ResourceDeniedFormat, testUser, utils.GenerateGroupString(testGroups), admissionv1.Delete, &workGVK, "", types.NamespacedName{Name: w.Name, Namespace: w.Namespace}))).Should(Succeed())
+		Expect(checkIfStatusErrorWithMessage(impersonateHubClient.Delete(ctx, &w), "only trusted writers may modify Fleet placement internals")).Should(Succeed())
 	})
 })
 
@@ -777,7 +777,7 @@ var _ = Describe("Work admission for the assigned member and hub writer", Serial
 		Expect(member.Update(ctx, &w)).To(Succeed())
 		w.Finalizers = nil
 		w.SetLabels(map[string]string{testKey: testValue})
-		Expect(checkIfStatusErrorWithMessage(member.Update(ctx, &w), "only the hub Work writer may update Work fields other than the cleanup finalizer")).To(Succeed())
+		Expect(checkIfStatusErrorWithMessage(member.Update(ctx, &w), "only trusted writers may modify Fleet placement internals")).To(Succeed())
 		w.Labels = nil
 		Expect(member.Update(ctx, &w)).To(Succeed())
 	})

@@ -41,9 +41,8 @@ type WebhookAndAdmissionPolicyOptions struct {
 	// inadvertent modifications to Fleet resources. This option only applies if webhooks are enabled.
 	EnableGuardRail bool
 
-	// A list of comma-separated usernames who are whitelisted in the guard rail webhook and
-	// thus allowed to modify KubeFleet resources. The Work webhook, which is enabled whenever
-	// webhooks are enabled, also allows these users to create and update Work.
+	// A list of comma-separated usernames trusted by both the guard rail webhook and the
+	// mandatory placement write policy.
 	GuardRailWhitelistedUsers string
 
 	// Set the guard rail webhook to block users (with certain exceptions) from modifying the labels
@@ -120,7 +119,7 @@ func (o *WebhookAndAdmissionPolicyOptions) AddFlags(flags *flag.FlagSet) {
 		&o.GuardRailWhitelistedUsers,
 		"whitelisted-users",
 		"",
-		"A list of comma-separated usernames who are whitelisted in the guard rail webhook and thus allowed to modify KubeFleet resources. The Work webhook, which is enabled whenever webhooks are enabled, also allows these users to create and update Work.",
+		"A list of comma-separated usernames trusted by the guard rail webhook and the mandatory admission policy for Work, resource bindings, and resource snapshots.",
 	)
 
 	flags.BoolVar(

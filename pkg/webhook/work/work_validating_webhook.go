@@ -38,22 +38,22 @@ import (
 
 const ValidationPath = "/validate-work"
 
-// Validator protects Work writes independently of the optional guardrail.
+// Validator authorizes the Work cleanup-finalizer exception to the placement write policy.
 type Validator struct {
 	WhiteListedUsers []string
 	MemberClusters   client.Reader
 }
 
 func (v *Validator) Handle(ctx context.Context, req admission.Request) admission.Response {
-	if req.SubResource != "" || (req.Operation != admissionv1.Create && req.Operation != admissionv1.Update) {
-		return admission.Denied("unexpected request to the Work write validator")
+	if req.SubResource != "" || req.Operation != admissionv1.Update {
+		return admission.Denied("unexpected request to the Work finalizer validator")
 	}
 	if validation.IsAdminGroupUserOrWhiteListedUser(v.WhiteListedUsers, req.UserInfo) {
 		return admission.Allowed("admin or whitelisted Work writer")
 	}
 	clusterName, found := strings.CutPrefix(req.Namespace, utils.FleetMemberNamespacePrefix)
-	if req.Operation != admissionv1.Update || !found || clusterName == "" {
-		return admission.Denied("only admins or whitelisted users may create or update Work")
+	if !found || clusterName == "" {
+		return admission.Denied("member Work cleanup is only allowed in a member namespace")
 	}
 
 	var oldWork, newWork unstructured.Unstructured

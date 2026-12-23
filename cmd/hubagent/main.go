@@ -22,6 +22,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -193,6 +194,21 @@ func main() {
 		exitWithErrorFunc()
 	}
 
+	ctx := ctrl.SetupSignalHandler()
+
+	// Install the policy before narrowing any Work webhook left over from an earlier version.
+	// Use an uncached client because the controller manager has not started.
+	hubUncachedClient, err := client.New(defaultCfg, client.Options{Scheme: scheme})
+	if err != nil {
+		klog.ErrorS(err, "failed to create uncached client for admission policies")
+		exitWithErrorFunc()
+	}
+	placementWriters := strings.Split(opts.WebhookAndAdmissionPolicyOpts.GuardRailWhitelistedUsers, ",")
+	if err := admissionpolicymanager.EnsurePlacementWriteProtection(ctx, hubUncachedClient, placementWriters, false); err != nil {
+		klog.ErrorS(err, "failed to install mandatory placement write protection")
+		exitWithErrorFunc()
+	}
+
 	if opts.WebhookAndAdmissionPolicyOpts.EnableWebhooks {
 		// Generate webhook configuration with certificates
 		webhookConfig, err := webhook.NewWebhookConfigFromOptions(mgr, opts, FleetWebhookPort)
@@ -204,6 +220,14 @@ func main() {
 		// Setup webhooks with the manager
 		if err := SetupWebhook(mgr, webhookConfig); err != nil {
 			klog.ErrorS(err, "unable to set up webhook")
+			exitWithErrorFunc()
+		}
+		if err := webhookConfig.InstallFleetValidatingWebhooks(ctx); err != nil {
+			klog.ErrorS(err, "unable to install Fleet validating webhooks")
+			exitWithErrorFunc()
+		}
+		if err := admissionpolicymanager.EnsurePlacementWriteProtection(ctx, hubUncachedClient, placementWriters, true); err != nil {
+			klog.ErrorS(err, "failed to enable the Work cleanup-finalizer exception")
 			exitWithErrorFunc()
 		}
 
@@ -229,8 +253,6 @@ func main() {
 		}
 	}
 
-	ctx := ctrl.SetupSignalHandler()
-
 	if opts.WebhookAndAdmissionPolicyOpts.EnableAdmissionPolicyManager {
 		policyManagerCfgs := admissionpolicymanager.DefaultPolicyGeneratorConfigsForV0APIs
 		if opts.FeatureFlags.EnablePlacementPolicyAPIs {
@@ -253,13 +275,6 @@ func main() {
 			// Note that validation has been performed when the flags are parsed.
 		}
 
-		// Create a separate client for the admission policy manager to use, as the cached client from
-		// the controller manager side is not initialized yet at this point.
-		hubUncachedClient, err := client.New(defaultCfg, client.Options{Scheme: scheme})
-		if err != nil {
-			klog.ErrorS(err, "failed to create uncached client for the admission policy manager")
-			exitWithErrorFunc()
-		}
 		policyMgr, err := admissionpolicymanager.New(hubUncachedClient, policyManagerCfgs)
 		if err != nil {
 			klog.ErrorS(err, "failed to create the admission policy manager")

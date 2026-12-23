@@ -143,7 +143,16 @@ rules:
       - fleet-guard-rail-webhook-configuration
     verbs: ["update"]
   
-  # Admission policies management. If the admission policy manager is enabled, the hub agent
+  # The placement write policy is installed independently of the optional policy manager.
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+    verbs: ["create"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+    resourceNames: ["fleet-protect-placement-internals"]
+    verbs: ["get", "update"]
+
+  # Optional admission policies management. If the admission policy manager is enabled, the hub agent
   # will install/uninstall validating admission policies and bindings based on user-provided configuration.
   {{- if .Values.enableAdmissionPolicyManager }}
   - apiGroups: ["admissionregistration.k8s.io"]

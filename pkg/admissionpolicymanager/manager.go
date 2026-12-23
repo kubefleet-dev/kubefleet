@@ -186,6 +186,9 @@ func (m *PolicyManager) createOrUpdatePoliciesAndBindingsForEnabledGenerators(ct
 					policyCopy := policy.DeepCopy()
 					policyToCreateOrUpdate.Spec = policyCopy.Spec
 					policyToCreateOrUpdate.Labels = policyCopy.Labels
+					if len(policyCopy.OwnerReferences) != 0 {
+						policyToCreateOrUpdate.OwnerReferences = policyCopy.OwnerReferences
+					}
 					return nil
 				})
 				if err != nil {
@@ -217,6 +220,9 @@ func (m *PolicyManager) createOrUpdatePoliciesAndBindingsForEnabledGenerators(ct
 						policyBindingCopy := policyBinding.DeepCopy()
 						policyBindingToCreateOrUpdate.Spec = policyBindingCopy.Spec
 						policyBindingToCreateOrUpdate.Labels = policyBindingCopy.Labels
+						if len(policyBindingCopy.OwnerReferences) != 0 {
+							policyBindingToCreateOrUpdate.OwnerReferences = policyBindingCopy.OwnerReferences
+						}
 						return nil
 					})
 					if err != nil {

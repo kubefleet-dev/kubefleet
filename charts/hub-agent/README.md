@@ -93,22 +93,30 @@ The ResourcePlacement pipeline does not process placements or bindings in Fleet-
 namespaces. The upgrade does not remove Work objects previously generated from those bindings or clear their
 cleanup finalizers; administrators must verify and clean up any such objects separately.
 
-### Work write protection
+### Placement write protection
 
-With `enableWebhook=true`, only callers in the `system:masters` or `kubeadm:cluster-admins` groups,
-or users listed in `--whitelisted-users`, can create or update `works.placement.kubernetes-fleet.io`
-(`v1` and `v1beta1`), even if `enableGuardRail=false`. Other service accounts are denied.
-The assigned member can still add or remove its Work cleanup finalizer and report status via
-`works/status`. The API server rejects protected writes if the Work webhook is unavailable.
-This check does not validate existing Work manifests or cover the experimental
-`works.placement.kubefleet.dev` API.
+The hub agent installs a mandatory, fail-closed validating admission policy, even when
+`enableAdmissionPolicyManager=false`. The policy protects creates, updates, and deletes of Work,
+ResourceBinding, ClusterResourceBinding, ResourceSnapshot, and ClusterResourceSnapshot in
+`placement.kubernetes-fleet.io` across served versions. It also protects binding and snapshot status.
+Callers must be in `system:masters` or `kubeadm:cluster-admins`, or listed in `--whitelisted-users`.
+The Kubernetes garbage collector and namespace controller retain the ability to delete objects.
+
+Member agents can still report Work status via `works/status`. With `enableWebhook=true`, the
+assigned member can also add or remove the Work cleanup finalizer without changing other fields.
+That exception fails closed if the webhook is unavailable; ordinary writes remain governed by the
+policy. Disabling webhooks disables the member cleanup-finalizer exception. These checks do not
+validate existing objects or cover experimental APIs.
 
 The chart whitelists the hub Deployment's service account. Use a different credential for each
 member agent's hub connection; admission cannot distinguish clients that share the hub agent's
 identity or an admin group. For non-Helm installations where the hub agent is not in an admin
 group, add the username reported by `kubectl auth whoami` with the hub agent's credential to
-`--whitelisted-users`, and grant the hub identity `update` on the two Fleet validating webhook
-configurations as in the chart.
+`--whitelisted-users`. Grant the hub identity the chart's permissions to install and update the
+policy and its binding and, when enabled, to update the Fleet validating webhook configurations.
+The hub requires the `admissionregistration.k8s.io/v1` policy and binding APIs and an enabled
+`ValidatingAdmissionPolicy` admission plugin. Restrict who can modify these admission configurations:
+`failurePolicy: Fail` does not protect requests if the policy or its binding is removed.
 
 ## Parameters
 
