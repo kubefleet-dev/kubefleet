@@ -17,7 +17,6 @@ limitations under the License.
 package main
 
 import (
-	"context"
 	"flag"
 	"fmt"
 	"math"
@@ -195,61 +194,6 @@ func main() {
 		exitWithErrorFunc()
 	}
 
-	ctx := ctrl.SetupSignalHandler()
-	var installPlacementProtectionAfterWebhook func(context.Context) error
-	if opts.WebhookAndAdmissionPolicyOpts.EnableAdmissionPolicyManager {
-		policyManagerCfgs := admissionpolicymanager.DefaultPolicyGeneratorConfigsForV0APIs
-		if opts.FeatureFlags.EnablePlacementPolicyAPIs {
-			policyManagerCfgs = admissionpolicymanager.DefaultPolicyGeneratorConfigsForV1APIs
-		}
-		if len(opts.WebhookAndAdmissionPolicyOpts.AdmissionPolicyManagerConfig) != 0 {
-			// Read user-provided admission policy manager config from given path.
-			cfgData, err := os.ReadFile(opts.WebhookAndAdmissionPolicyOpts.AdmissionPolicyManagerConfig)
-			if err != nil {
-				klog.ErrorS(err, "failed to read the admission policy manager config file")
-				exitWithErrorFunc()
-			}
-
-			policyManagerCfgs = &admissionpolicymanager.PolicyGeneratorConfigs{}
-			if err := yaml.Unmarshal(cfgData, policyManagerCfgs); err != nil {
-				klog.ErrorS(err, "failed to unmarshal the admission policy manager config file")
-				exitWithErrorFunc()
-			}
-
-			// Note that validation has been performed when the flags are parsed.
-		}
-
-		// Use an uncached client because the controller manager has not started.
-		hubUncachedClient, err := client.New(defaultCfg, client.Options{Scheme: scheme})
-		if err != nil {
-			klog.ErrorS(err, "failed to create uncached client for the admission policy manager")
-			exitWithErrorFunc()
-		}
-		policyMgr, err := admissionpolicymanager.New(hubUncachedClient, policyManagerCfgs)
-		if err != nil {
-			klog.ErrorS(err, "failed to create the admission policy manager")
-			exitWithErrorFunc()
-		}
-
-		if err := policyMgr.Start(ctx); err != nil {
-			klog.ErrorS(err, "failed to start the admission policy manager")
-			exitWithErrorFunc()
-		}
-
-		placementWriters := strings.Split(opts.WebhookAndAdmissionPolicyOpts.GuardRailWhitelistedUsers, ",")
-		if opts.WebhookAndAdmissionPolicyOpts.EnableWebhooks {
-			installPlacementProtectionAfterWebhook = func(ctx context.Context) error {
-				if err := admissionpolicymanager.EnsurePlacementWriteProtection(ctx, hubUncachedClient, placementWriters, true); err != nil {
-					return fmt.Errorf("install placement write protection with the Work cleanup exception: %w", err)
-				}
-				return nil
-			}
-		} else if err := admissionpolicymanager.EnsurePlacementWriteProtection(ctx, hubUncachedClient, placementWriters, false); err != nil {
-			klog.ErrorS(err, "failed to install placement write protection")
-			exitWithErrorFunc()
-		}
-	}
-
 	if opts.WebhookAndAdmissionPolicyOpts.EnableWebhooks {
 		// Generate webhook configuration with certificates
 		webhookConfig, err := webhook.NewWebhookConfigFromOptions(mgr, opts, FleetWebhookPort)
@@ -259,7 +203,7 @@ func main() {
 		}
 
 		// Setup webhooks with the manager
-		if err := SetupWebhook(mgr, webhookConfig, installPlacementProtectionAfterWebhook); err != nil {
+		if err := SetupWebhook(mgr, webhookConfig); err != nil {
 			klog.ErrorS(err, "unable to set up webhook")
 			exitWithErrorFunc()
 		}
@@ -283,6 +227,55 @@ func main() {
 				exitWithErrorFunc()
 			}
 			klog.V(2).InfoS("Added cert-manager CA injection readiness check")
+		}
+	}
+
+	ctx := ctrl.SetupSignalHandler()
+
+	if opts.WebhookAndAdmissionPolicyOpts.EnableAdmissionPolicyManager {
+		policyManagerCfgs := admissionpolicymanager.DefaultPolicyGeneratorConfigsForV0APIs
+		if opts.FeatureFlags.EnablePlacementPolicyAPIs {
+			policyManagerCfgs = admissionpolicymanager.DefaultPolicyGeneratorConfigsForV1APIs
+		}
+		if len(opts.WebhookAndAdmissionPolicyOpts.AdmissionPolicyManagerConfig) != 0 {
+			// Read user-provided admission policy manager config from given path.
+			cfgData, err := os.ReadFile(opts.WebhookAndAdmissionPolicyOpts.AdmissionPolicyManagerConfig)
+			if err != nil {
+				klog.ErrorS(err, "failed to read the admission policy manager config file")
+				exitWithErrorFunc()
+			}
+
+			policyManagerCfgs = &admissionpolicymanager.PolicyGeneratorConfigs{}
+			if err := yaml.Unmarshal(cfgData, policyManagerCfgs); err != nil {
+				klog.ErrorS(err, "failed to unmarshal the admission policy manager config file")
+				exitWithErrorFunc()
+			}
+
+			// Note that validation has been performed when the flags are parsed.
+		}
+
+		// Create a separate client for the admission policy manager to use, as the cached client from
+		// the controller manager side is not initialized yet at this point.
+		hubUncachedClient, err := client.New(defaultCfg, client.Options{Scheme: scheme})
+		if err != nil {
+			klog.ErrorS(err, "failed to create uncached client for the admission policy manager")
+			exitWithErrorFunc()
+		}
+		policyMgr, err := admissionpolicymanager.New(hubUncachedClient, policyManagerCfgs)
+		if err != nil {
+			klog.ErrorS(err, "failed to create the admission policy manager")
+			exitWithErrorFunc()
+		}
+
+		if err := policyMgr.Start(ctx); err != nil {
+			klog.ErrorS(err, "failed to start the admission policy manager")
+			exitWithErrorFunc()
+		}
+
+		placementWriters := strings.Split(opts.WebhookAndAdmissionPolicyOpts.GuardRailWhitelistedUsers, ",")
+		if err := admissionpolicymanager.EnsurePlacementWriteProtection(ctx, hubUncachedClient, placementWriters); err != nil {
+			klog.ErrorS(err, "failed to install placement write protection")
+			exitWithErrorFunc()
 		}
 	}
 
@@ -317,17 +310,9 @@ func main() {
 	wg.Wait()
 }
 
-// SetupWebhook registers the handlers and runs afterInstall on the leader once the webhook configurations are created.
-func SetupWebhook(mgr manager.Manager, webhookConfig *webhook.Config, afterInstall func(context.Context) error) error {
-	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
-		if err := webhookConfig.Start(ctx); err != nil {
-			return err
-		}
-		if afterInstall != nil {
-			return afterInstall(ctx)
-		}
-		return nil
-	})); err != nil {
+// SetupWebhook registers the webhook config and webhook handlers with the manager.
+func SetupWebhook(mgr manager.Manager, webhookConfig *webhook.Config) error {
+	if err := mgr.Add(webhookConfig); err != nil {
 		klog.ErrorS(err, "unable to add WebhookConfig")
 		return err
 	}

@@ -103,12 +103,12 @@ ResourceBinding, ClusterResourceBinding, ResourceSnapshot, and ClusterResourceSn
 Callers must be in `system:masters` or `kubeadm:cluster-admins`, or listed in `--whitelisted-users`.
 The Kubernetes garbage collector and namespace controller retain the ability to delete objects.
 
-Member agents can still report Work status via `works/status`. With `enableWebhook=true`, the
-assigned member can also add or remove the Work cleanup finalizer without changing other fields.
-The exception fails closed when the installed webhook cannot be reached. During webhook
-configuration replacement, identity verification can briefly be absent; the policy still
-blocks spec changes by untrusted callers. Disabling webhooks disables the member
-cleanup-finalizer exception. These checks do not validate existing objects or cover experimental APIs.
+Member agents can still report Work status via `works/status` and add or remove the Work cleanup
+finalizer in `fleet-member-*` namespaces, provided no other field changes. The policy does not check
+which member made the change; it relies on each member agent's RBAC being limited to its own namespace.
+Any other caller with update access to Work in a member namespace can also toggle the cleanup
+finalizer. Removing it can leave applied resources orphaned on the member cluster; adding it can
+stall deletion of the Work. These checks do not validate existing objects or cover experimental APIs.
 
 The chart whitelists the hub Deployment's service account. Use a different credential for each
 member agent's hub connection; admission cannot distinguish clients that share the hub agent's

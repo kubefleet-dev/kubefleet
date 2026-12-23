@@ -2,7 +2,6 @@ package webhook
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
 
@@ -10,7 +9,6 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	admv1 "k8s.io/api/admissionregistration/v1"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -19,85 +17,8 @@ import (
 
 	"github.com/kubefleet-dev/kubefleet/cmd/hubagent/options"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
-	"github.com/kubefleet-dev/kubefleet/pkg/webhook/work"
 	testmanager "github.com/kubefleet-dev/kubefleet/test/utils/manager"
 )
-
-func TestFleetWorkWebhookConfiguration(t *testing.T) {
-	t.Setenv("POD_NAMESPACE", utils.FleetSystemNamespace)
-	scheme := runtime.NewScheme()
-	if err := admv1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, tc := range []struct {
-		name    string
-		enabled bool
-	}{
-		{name: "manager disabled"},
-		{name: "manager enabled", enabled: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: utils.FleetSystemNamespace, UID: "fleet-system-uid"}}
-			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ns).Build()
-			cfg, err := NewWebhookConfigFromOptions(&testmanager.FakeManager{Client: c}, &options.Options{
-				WebhookAndAdmissionPolicyOpts: options.WebhookAndAdmissionPolicyOptions{
-					ServiceName:                  "fleetwebhook",
-					ClientConnectionType:         "url",
-					EnableGuardRail:              true,
-					UseCertManager:               true,
-					EnableAdmissionPolicyManager: tc.enabled,
-				},
-			}, 8443)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := cfg.Start(ctx); err != nil {
-				t.Fatal(err)
-			}
-
-			var installed admv1.ValidatingWebhookConfiguration
-			if err := c.Get(ctx, client.ObjectKey{Name: fleetValidatingWebhookCfgName}, &installed); err != nil {
-				t.Fatal(err)
-			}
-			var workWebhookURL string
-			for _, w := range installed.Webhooks {
-				if w.Name == "fleet.work.validating" && w.ClientConfig.URL != nil {
-					workWebhookURL = *w.ClientConfig.URL
-				}
-			}
-			var wantURL string
-			if tc.enabled {
-				wantURL = cfg.serviceURL + work.ValidationPath
-			}
-			if workWebhookURL != wantURL {
-				t.Errorf("Work finalizer webhook URL = %q, want %q", workWebhookURL, wantURL)
-			}
-
-			var guardrail admv1.ValidatingWebhookConfiguration
-			if err := c.Get(ctx, client.ObjectKey{Name: fleetGuardRailWebhookCfgName}, &guardrail); err != nil {
-				t.Fatal(err)
-			}
-			var guardsWork, guardsWorkStatus bool
-			for _, w := range guardrail.Webhooks {
-				for _, rule := range w.Rules {
-					guardsWork = guardsWork || slices.Contains(rule.Resources, workResourceName)
-					guardsWorkStatus = guardsWorkStatus || slices.Contains(rule.Resources, workResourceName+"/status")
-				}
-			}
-			if want := !tc.enabled; guardsWork != want {
-				t.Errorf("guardrail matches Work = %t, want %t", guardsWork, want)
-			}
-			if !guardsWorkStatus {
-				t.Error("guardrail does not match Work status")
-			}
-		})
-	}
-}
 
 func TestBuildFleetMutatingWebhooks(t *testing.T) {
 	url := options.WebhookClientConnectionType("url")

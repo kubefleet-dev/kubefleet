@@ -37,3 +37,14 @@ Protect `works.placement.kubernetes-fleet.io` in both served versions without de
 
 - Focused race tests and envtest verify webhook selection in both flag modes, the legacy guardrail, and admission behavior after webhook replacement.
 - `make reviewable` and both Helm lint modes passed. The hub-agent RBAC template matches the PR base exactly.
+
+## Dropped the Work finalizer webhook
+
+- Member RBAC already limits each member agent to its own `fleet-member-*` namespace, so the webhook's
+  assigned-member check only guarded against other callers with update access to Work in that namespace.
+  Those callers can only toggle the cleanup finalizer, so the residual risk is orphaned member resources or a
+  stalled deletion, not changed manifests.
+- Removed `pkg/webhook/work` and reverted `pkg/webhook/webhook.go`, `SetupWebhook`, and the `uservalidation.go` export.
+- The policy now always allows updates in member namespaces that only add or remove `WorkFinalizer`.
+  Other finalizers, spec, labels, annotations, and owner references must stay unchanged.
+- Moved the envtest regression to `pkg/admissionpolicymanager/placementwrites_integration_test.go`.

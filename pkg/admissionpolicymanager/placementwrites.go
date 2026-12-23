@@ -35,28 +35,30 @@ const (
 	placementWriteComponent  = "placement-write-protection"
 )
 
-// WorkCleanupFinalizerChangedCEL identifies updates that must also pass the Work webhook.
-const WorkCleanupFinalizerChangedCEL = `((has(object.metadata.finalizers) && "` + placementv1beta1.WorkFinalizer +
-	`" in object.metadata.finalizers) != (has(oldObject.metadata.finalizers) && "` + placementv1beta1.WorkFinalizer +
-	`" in oldObject.metadata.finalizers))`
+// workCleanupFinalizerOnlyCEL matches Work updates that only add or remove the cleanup finalizer.
+const workCleanupFinalizerOnlyCEL = `object.metadata.?finalizers.orValue([]).exists(f, f == "` + placementv1beta1.WorkFinalizer + `") !=
+	oldObject.metadata.?finalizers.orValue([]).exists(f, f == "` + placementv1beta1.WorkFinalizer + `") &&
+	object.metadata.?finalizers.orValue([]).filter(f, f != "` + placementv1beta1.WorkFinalizer + `") ==
+	oldObject.metadata.?finalizers.orValue([]).filter(f, f != "` + placementv1beta1.WorkFinalizer + `") &&
+	object.?spec == oldObject.?spec &&
+	object.metadata.?labels == oldObject.metadata.?labels &&
+	object.metadata.?annotations == oldObject.metadata.?annotations &&
+	object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences`
 
 type placementWritePolicy struct {
-	writers            []string
-	allowWorkFinalizer bool
-	owner              metav1.OwnerReference
+	writers []string
+	owner   metav1.OwnerReference
 }
 
 // EnsurePlacementWriteProtection installs the policy independently of user-provided policy manager configuration.
-// Enable the Work finalizer exception only after its validating webhook has been installed.
-func EnsurePlacementWriteProtection(ctx context.Context, c client.Client, writers []string, allowWorkFinalizer bool) error {
+func EnsurePlacementWriteProtection(ctx context.Context, c client.Client, writers []string) error {
 	var ns corev1.Namespace
 	if err := c.Get(ctx, client.ObjectKey{Name: utils.FleetSystemNamespace}, &ns); err != nil {
 		return fmt.Errorf("identify owner of placement write policy: %w", err)
 	}
 	g := &placementWritePolicy{
-		writers:            writers,
-		allowWorkFinalizer: allowWorkFinalizer,
-		owner:              *metav1.NewControllerRef(&ns, corev1.SchemeGroupVersion.WithKind("Namespace")),
+		writers: writers,
+		owner:   *metav1.NewControllerRef(&ns, corev1.SchemeGroupVersion.WithKind("Namespace")),
 	}
 	g.owner.BlockOwnerDeletion = nil
 	m := PolicyManager{
@@ -82,19 +84,13 @@ func (g *placementWritePolicy) PoliciesWithBindings() ([]PolicyWithBindings, err
 		isFromUsername("system:serviceaccount:kube-system:generic-garbage-collector"),
 		isFromUsername("system:serviceaccount:kube-system:namespace-controller"),
 	))
-	allowed := LogicalOr(trusted, cleanup)
-	if g.allowWorkFinalizer {
-		// CEL constrains the candidate; the fail-closed webhook checks the entire object diff and member identity.
-		allowed.Add(LogicalAnd(
-			RawCELExpr(`request.operation == "UPDATE" && request.resource.resource == "works"`),
-			isInNamespaceWithPrefix(utils.FleetMemberNamespacePrefix),
-			RawCELExpr(WorkCleanupFinalizerChangedCEL),
-			RawCELExpr(`object.?spec == oldObject.?spec &&
-				object.metadata.?labels == oldObject.metadata.?labels &&
-				object.metadata.?annotations == oldObject.metadata.?annotations &&
-				object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences`),
-		))
-	}
+	// Member agents toggle the Work cleanup finalizer; per-namespace member RBAC limits who can do so.
+	memberCleanup := LogicalAnd(
+		RawCELExpr(`request.operation == "UPDATE" && request.resource.resource == "works"`),
+		isInNamespaceWithPrefix(utils.FleetMemberNamespacePrefix),
+		RawCELExpr(workCleanupFinalizerOnlyCEL),
+	)
+	allowed := LogicalOr(trusted, cleanup, memberCleanup)
 	expression, err := allowed.Build()
 	if err != nil {
 		return nil, err
@@ -131,7 +127,7 @@ func (g *placementWritePolicy) PoliciesWithBindings() ([]PolicyWithBindings, err
 				},
 				Validations: []admv1.Validation{{
 					Expression: expression,
-					Message:    "only trusted writers may modify Fleet placement internals (except assigned-member Work cleanup and Kubernetes garbage collection)",
+					Message:    "only trusted writers may modify Fleet placement internals (except member Work cleanup finalizer changes and Kubernetes garbage collection)",
 					Reason:     ptr.To(metav1.StatusReasonForbidden),
 				}},
 			},
