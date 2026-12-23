@@ -182,7 +182,6 @@ func TestNewWebhookConfig(t *testing.T) {
 				servicePort:                   8080,
 				clientConnectionType:          nil,
 				enableGuardRail:               true,
-				workWriterUsername:            "hub",
 				denyModifyMemberClusterLabels: true,
 				enableWorkload:                false,
 				enablePDBs:                    false,
@@ -208,7 +207,6 @@ func TestNewWebhookConfig(t *testing.T) {
 				servicePort:                   8080,
 				clientConnectionType:          nil,
 				enableGuardRail:               true,
-				workWriterUsername:            "hub",
 				denyModifyMemberClusterLabels: true,
 				enableWorkload:                true,
 				enablePDBs:                    true,
@@ -221,7 +219,7 @@ func TestNewWebhookConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("POD_NAMESPACE", "test-namespace")
 
-			got, err := NewWebhookConfig(tt.mgr, tt.webhookServiceName, tt.port, tt.clientConnectionType, tt.certDir, tt.enableGuardRail, tt.denyModifyMemberClusterLabels, tt.enableWorkload, tt.enablePDBs, tt.useCertManager, "fleet-webhook-server-cert", nil, false, "hub")
+			got, err := NewWebhookConfig(tt.mgr, tt.webhookServiceName, tt.port, tt.clientConnectionType, tt.certDir, tt.enableGuardRail, tt.denyModifyMemberClusterLabels, tt.enableWorkload, tt.enablePDBs, tt.useCertManager, "fleet-webhook-server-cert", nil, false)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("NewWebhookConfig() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -265,7 +263,6 @@ func TestNewWebhookConfig_SelfSignedCertError(t *testing.T) {
 		"fleet-webhook-server-cert", // webhookCertName
 		nil,                         // whiteListedUsers
 		false,                       // networkingAgentsEnabled
-		"hub",                       // workWriterUsername
 	)
 
 	if err == nil {
@@ -297,7 +294,6 @@ func TestNewWebhookConfigFromOptions(t *testing.T) {
 					EnablePDBs:                             true,
 					UseCertManager:                         true,
 					GuardRailWhitelistedUsers:              "user1,user2,user3",
-					WorkWriterUsername:                     "hub",
 				},
 				ClusterMgmtOpts: options.ClusterManagementOptions{
 					NetworkingAgentsEnabled: true,
@@ -315,7 +311,6 @@ func TestNewWebhookConfigFromOptions(t *testing.T) {
 				useCertManager:                true,
 				webhookCertName:               "fleet-webhook-certificate",
 				whiteListedUsers:              []string{"user1", "user2", "user3"},
-				workWriterUsername:            "hub",
 				networkingAgentsEnabled:       true,
 			},
 		},
@@ -330,7 +325,6 @@ func TestNewWebhookConfigFromOptions(t *testing.T) {
 					EnablePDBs:                             false,
 					UseCertManager:                         false,
 					GuardRailWhitelistedUsers:              "admin",
-					WorkWriterUsername:                     "hub",
 				},
 				ClusterMgmtOpts: options.ClusterManagementOptions{
 					NetworkingAgentsEnabled: false,
@@ -348,13 +342,8 @@ func TestNewWebhookConfigFromOptions(t *testing.T) {
 				useCertManager:                false,
 				webhookCertName:               "fleet-webhook-certificate",
 				whiteListedUsers:              []string{"admin"},
-				workWriterUsername:            "hub",
 				networkingAgentsEnabled:       false,
 			},
-		},
-		"missing Work writer": {
-			opts:    &options.Options{},
-			wantErr: true,
 		},
 	}
 

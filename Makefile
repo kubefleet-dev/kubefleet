@@ -236,7 +236,7 @@ build: generate fmt vet ## Build agent binaries
 
 .PHONY: run-hubagent
 run-hubagent: manifests generate fmt vet ## Run hub-agent from your host
-	go run ./cmd/hubagent/main.go --work-writer-username="$(WORK_WRITER_USERNAME)"
+	go run ./cmd/hubagent/main.go
 
 .PHONY: run-memberagent
 run-memberagent: manifests generate fmt vet ## Run member-agent from your host

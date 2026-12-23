@@ -95,19 +95,20 @@ cleanup finalizers; administrators must verify and clean up any such objects sep
 
 ### Work write protection
 
-With `enableWebhook=true`, the hub agent's exact Kubernetes username is required to create or
-update `works.placement.kubernetes-fleet.io` (`v1` and `v1beta1`), even if `enableGuardRail=false`.
+With `enableWebhook=true`, only callers in the `system:masters` or `kubeadm:cluster-admins` groups,
+or users listed in `--whitelisted-users`, can create or update `works.placement.kubernetes-fleet.io`
+(`v1` and `v1beta1`), even if `enableGuardRail=false`. Other service accounts are denied.
 The assigned member can still add or remove its Work cleanup finalizer and report status via
 `works/status`. The API server rejects protected writes if the Work webhook is unavailable.
 This check does not validate existing Work manifests or cover the experimental
 `works.placement.kubefleet.dev` API.
 
-The chart sets the writer username to the hub Deployment's service account. Use a different
-credential for each member agent's hub connection; admission cannot distinguish clients that
-share the hub agent's identity. For non-Helm installations, set `--work-writer-username` to the
-exact username reported by `kubectl auth whoami` with the hub agent's credential, and grant the
-hub identity `update` on the two Fleet validating webhook configurations as in the chart.
-For `make run-hubagent`, pass the username as `WORK_WRITER_USERNAME`.
+The chart whitelists the hub Deployment's service account. Use a different credential for each
+member agent's hub connection; admission cannot distinguish clients that share the hub agent's
+identity or an admin group. For non-Helm installations where the hub agent is not in an admin
+group, add the username reported by `kubectl auth whoami` with the hub agent's credential to
+`--whitelisted-users`, and grant the hub identity `update` on the two Fleet validating webhook
+configurations as in the chart.
 
 ## Parameters
 

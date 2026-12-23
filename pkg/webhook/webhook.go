@@ -154,8 +154,8 @@ func AddToManager(m manager.Manager, config *Config) error {
 		}
 	}
 	m.GetWebhookServer().Register(work.ValidationPath, &admission.Webhook{Handler: &work.Validator{
-		HubUsername:    config.workWriterUsername,
-		MemberClusters: m.GetAPIReader(),
+		WhiteListedUsers: config.whiteListedUsers,
+		MemberClusters:   m.GetAPIReader(),
 	}})
 	AddToManagerMemberclusterValidator(m, config.networkingAgentsEnabled)
 	return AddToManagerFleetResourceValidator(m, config.whiteListedUsers, config.denyModifyMemberClusterLabels)
@@ -177,7 +177,6 @@ type Config struct {
 
 	enableGuardRail bool
 
-	workWriterUsername            string
 	denyModifyMemberClusterLabels bool
 	enableWorkload                bool
 	enablePDBs                    bool
@@ -206,11 +205,7 @@ func NewWebhookConfig(
 	webhookCertName string,
 	whiteListedUsers []string,
 	networkingAgentsEnabled bool,
-	workWriterUsername string,
 ) (*Config, error) {
-	if strings.TrimSpace(workWriterUsername) == "" || workWriterUsername == "system:anonymous" {
-		return nil, errors.New("--work-writer-username must specify the authenticated hub Work writer")
-	}
 	// We assume the Pod namespace should be passed to env through downward API in the Pod spec.
 	namespace := os.Getenv("POD_NAMESPACE")
 	if namespace == "" {
@@ -224,7 +219,6 @@ func NewWebhookConfig(
 		serviceURL:                    fmt.Sprintf("https://%s.%s.svc.cluster.local:%d", webhookServiceName, namespace, port),
 		clientConnectionType:          clientConnectionType,
 		enableGuardRail:               enableGuardRail,
-		workWriterUsername:            workWriterUsername,
 		denyModifyMemberClusterLabels: denyModifyMemberClusterLabels,
 		enableWorkload:                enableWorkload,
 		enablePDBs:                    enablePDBs,
@@ -273,8 +267,7 @@ func NewWebhookConfigFromOptions(mgr manager.Manager, opts *options.Options, web
 		opts.WebhookAndAdmissionPolicyOpts.UseCertManager,
 		FleetWebhookCertName,
 		whiteListedUsers,
-		opts.ClusterMgmtOpts.NetworkingAgentsEnabled,
-		opts.WebhookAndAdmissionPolicyOpts.WorkWriterUsername)
+		opts.ClusterMgmtOpts.NetworkingAgentsEnabled)
 }
 
 func (w *Config) Start(ctx context.Context) error {

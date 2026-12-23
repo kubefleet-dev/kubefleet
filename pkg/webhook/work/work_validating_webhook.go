@@ -33,26 +33,27 @@ import (
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
+	"github.com/kubefleet-dev/kubefleet/pkg/webhook/validation"
 )
 
 const ValidationPath = "/validate-work"
 
 // Validator protects Work writes independently of the optional guardrail.
 type Validator struct {
-	HubUsername    string
-	MemberClusters client.Reader
+	WhiteListedUsers []string
+	MemberClusters   client.Reader
 }
 
 func (v *Validator) Handle(ctx context.Context, req admission.Request) admission.Response {
 	if req.SubResource != "" || (req.Operation != admissionv1.Create && req.Operation != admissionv1.Update) {
 		return admission.Denied("unexpected request to the Work write validator")
 	}
-	if v.HubUsername != "" && req.UserInfo.Username == v.HubUsername {
-		return admission.Allowed("hub Work writer")
+	if validation.IsAdminGroupUserOrWhiteListedUser(v.WhiteListedUsers, req.UserInfo) {
+		return admission.Allowed("admin or whitelisted Work writer")
 	}
 	clusterName, found := strings.CutPrefix(req.Namespace, utils.FleetMemberNamespacePrefix)
 	if req.Operation != admissionv1.Update || !found || clusterName == "" {
-		return admission.Denied("only the hub Work writer may create or update Work")
+		return admission.Denied("only admins or whitelisted users may create or update Work")
 	}
 
 	var oldWork, newWork unstructured.Unstructured
@@ -63,7 +64,7 @@ func (v *Validator) Handle(ctx context.Context, req admission.Request) admission
 		return admission.Errored(http.StatusBadRequest, fmt.Errorf("decode updated Work: %w", err))
 	}
 	if !onlyCleanupFinalizerChanged(&oldWork, &newWork) {
-		return admission.Denied("only the hub Work writer may update Work fields other than the cleanup finalizer")
+		return admission.Denied("only admins or whitelisted users may update Work fields other than the cleanup finalizer")
 	}
 
 	var cluster clusterv1beta1.MemberCluster

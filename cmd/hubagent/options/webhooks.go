@@ -37,16 +37,13 @@ type WebhookAndAdmissionPolicyOptions struct {
 	// webhooks are enabled.
 	ServiceName string
 
-	// WorkWriterUsername is the API server-authenticated username of the hub agent.
-	WorkWriterUsername string
-
 	// Enable the KubeFleet guard rail webhook or not. The guard rail webhook helps guard against
 	// inadvertent modifications to Fleet resources. This option only applies if webhooks are enabled.
 	EnableGuardRail bool
 
 	// A list of comma-separated usernames who are whitelisted in the guard rail webhook and
-	// thus allowed to modify KubeFleet resources. This option only applies if the guard rail
-	// webhook is enabled.
+	// thus allowed to modify KubeFleet resources. The Work webhook, which is enabled whenever
+	// webhooks are enabled, also allows these users to create and update Work.
 	GuardRailWhitelistedUsers string
 
 	// Set the guard rail webhook to block users (with certain exceptions) from modifying the labels
@@ -112,13 +109,6 @@ func (o *WebhookAndAdmissionPolicyOptions) AddFlags(flags *flag.FlagSet) {
 		"The Kubernetes service name for hosting the webhooks. This option only applies if webhooks are enabled.",
 	)
 
-	flags.StringVar(
-		&o.WorkWriterUsername,
-		"work-writer-username",
-		"",
-		"The exact Kubernetes username of the hub agent that creates and updates Work. Required when webhooks are enabled.",
-	)
-
 	flags.BoolVar(
 		&o.EnableGuardRail,
 		"enable-guard-rail",
@@ -130,7 +120,7 @@ func (o *WebhookAndAdmissionPolicyOptions) AddFlags(flags *flag.FlagSet) {
 		&o.GuardRailWhitelistedUsers,
 		"whitelisted-users",
 		"",
-		"A list of comma-separated usernames who are whitelisted in the guard rail webhook and thus allowed to modify KubeFleet resources. This option only applies if the guard rail webhook is enabled.",
+		"A list of comma-separated usernames who are whitelisted in the guard rail webhook and thus allowed to modify KubeFleet resources. The Work webhook, which is enabled whenever webhooks are enabled, also allows these users to create and update Work.",
 	)
 
 	flags.BoolVar(

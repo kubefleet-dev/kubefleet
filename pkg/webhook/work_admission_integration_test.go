@@ -60,6 +60,7 @@ func TestWorkWriteAdmission(t *testing.T) {
 		namespace      = utils.FleetMemberNamespacePrefix + clusterName
 		hubUsername    = "system:serviceaccount:fleet-system:hub"
 		memberUsername = "system:serviceaccount:fleet-system:member"
+		writersGroup   = "fleet-test:work-writers"
 	)
 	must := func(err error) {
 		t.Helper()
@@ -84,11 +85,16 @@ func TestWorkWriteAdmission(t *testing.T) {
 
 	admin, err := client.New(cfg, client.Options{Scheme: scheme})
 	must(err)
-	as := func(username string) client.Client {
+	// Grant RBAC access through an ordinary group so a denial has to come from admission.
+	must(admin.Create(ctx, &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "work-writers"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "cluster-admin"},
+		Subjects:   []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: rbacv1.GroupKind, Name: writersGroup}},
+	}))
+	as := func(username string, groups ...string) client.Client {
 		t.Helper()
 		config := rest.CopyConfig(cfg)
-		// Give each client RBAC access so a denial has to come from admission.
-		config.Impersonate = rest.ImpersonationConfig{UserName: username, Groups: []string{"system:masters"}}
+		config.Impersonate = rest.ImpersonationConfig{UserName: username, Groups: append(groups, writersGroup)}
 		c, err := client.New(config, client.Options{Scheme: scheme})
 		must(err)
 		return c
@@ -105,7 +111,7 @@ func TestWorkWriteAdmission(t *testing.T) {
 	}
 	must(admin.Create(ctx, cluster))
 
-	server := httptest.NewTLSServer(&admission.Webhook{Handler: &work.Validator{HubUsername: hubUsername, MemberClusters: admin}})
+	server := httptest.NewTLSServer(&admission.Webhook{Handler: &work.Validator{WhiteListedUsers: []string{hubUsername}, MemberClusters: admin}})
 	defer server.Close()
 	config := Config{
 		mgr:                  &testmanager.FakeManager{Client: admin},
@@ -157,6 +163,8 @@ func TestWorkWriteAdmission(t *testing.T) {
 		t.Fatalf("member Work v1 strategy update = %v, want admission denial", err)
 	}
 	must(hub.Update(ctx, stable))
+	stable.Spec.ApplyStrategy = nil
+	must(as("oncall", "system:masters").Update(ctx, stable))
 
 	beta.Finalizers = []string{placementv1beta1.WorkFinalizer}
 	must(member.Update(ctx, beta))
