@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	admv1 "k8s.io/api/admissionregistration/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -17,8 +19,44 @@ import (
 
 	"github.com/kubefleet-dev/kubefleet/cmd/hubagent/options"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
+	"github.com/kubefleet-dev/kubefleet/pkg/webhook/work"
 	testmanager "github.com/kubefleet-dev/kubefleet/test/utils/manager"
 )
+
+func TestInstallFleetValidatingWebhooks(t *testing.T) {
+	ctx := t.Context()
+	scheme := runtime.NewScheme()
+	if err := admv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: utils.FleetSystemNamespace, UID: "fleet-system-uid"}}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ns).Build()
+	cfg := &Config{
+		mgr:                  &testmanager.FakeManager{Client: c},
+		serviceNamespace:     utils.FleetSystemNamespace,
+		serviceURL:           "https://webhook.example.com",
+		clientConnectionType: new(options.URL),
+	}
+	if err := cfg.InstallFleetValidatingWebhooks(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var installed admv1.ValidatingWebhookConfiguration
+	if err := c.Get(ctx, client.ObjectKey{Name: fleetValidatingWebhookCfgName}, &installed); err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(installed.Webhooks, func(w admv1.ValidatingWebhook) bool { return w.Name == "fleet.work.validating" })
+	if idx < 0 {
+		t.Fatal("InstallFleetValidatingWebhooks() did not install the Work webhook with guardrail disabled")
+	}
+	got := installed.Webhooks[idx]
+	want := admv1.WebhookClientConfig{URL: new("https://webhook.example.com" + work.ValidationPath)}
+	if diff := cmp.Diff(want, got.ClientConfig); diff != "" {
+		t.Errorf("installed Work webhook client (-want +got):\n%s", diff)
+	}
+}
 
 func TestBuildFleetMutatingWebhooks(t *testing.T) {
 	url := options.WebhookClientConnectionType("url")

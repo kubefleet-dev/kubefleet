@@ -202,6 +202,7 @@ func TestWorkWriteAdmission(t *testing.T) {
 	stable.Spec.ApplyStrategy = nil
 	must(as("oncall", "system:masters").Update(ctx, stable))
 	stable.Finalizers = []string{placementv1beta1.WorkFinalizer}
+	must(hub.Update(ctx, stable.DeepCopy(), client.DryRunAll))
 	must(member.Update(ctx, stable))
 	stable.Finalizers = nil
 	must(member.Update(ctx, stable))
