@@ -22,6 +22,7 @@ package tests
 import (
 	"fmt"
 	"maps"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -172,6 +173,92 @@ var _ = Describe("scheduling CRPs with no scheduling policy specified", func() {
 
 			// Delete the provisional cluster.
 			ensureProvisionalClusterDeletion(newUnhealthyMemberClusterName)
+		})
+	})
+
+	// This is a serial test as adding new member clusters may interrupt other test cases.
+	Context("a selected cluster is leaving", Serial, Ordered, func() {
+		crpName := fmt.Sprintf(crpNameTemplate, GinkgoParallelProcess())
+		crpKey := types.NamespacedName{Name: crpName}
+		policySnapshotName := fmt.Sprintf(policySnapshotNameTemplate, crpName, 1)
+
+		// Prepare new clusters to avoid interrupting other concurrently running test cases.
+		leavingMemberClusterName := fmt.Sprintf(provisionalClusterNameTemplate, GinkgoParallelProcess())
+		// The scheduler's member cluster watcher ignores a leaving cluster; a second cluster that
+		// joins later gives the scheduler an unrelated reason to run a scheduling cycle.
+		newMemberClusterName := fmt.Sprintf(provisionalClusterNameTemplate+"-new", GinkgoParallelProcess())
+
+		// Copy the slices and the map to avoid interrupting other concurrently running test cases.
+		clustersBeforeLeaving := append(slices.Clone(healthyClusters), leavingMemberClusterName)
+		clustersWhileLeaving := append(slices.Clone(clustersBeforeLeaving), newMemberClusterName)
+		clustersAfterLeft := append(slices.Clone(healthyClusters), newMemberClusterName)
+		updatedZeroScoreByCluster := make(map[string]*placementv1beta1.ClusterScore)
+		maps.Copy(updatedZeroScoreByCluster, zeroScoreByCluster)
+		updatedZeroScoreByCluster[leavingMemberClusterName] = &zeroScore
+		updatedZeroScoreByCluster[newMemberClusterName] = &zeroScore
+
+		BeforeAll(func() {
+			// Ensure that no bindings have been created so far.
+			noBindingsCreatedActual := noBindingsCreatedForPlacementActual(crpKey)
+			Consistently(noBindingsCreatedActual, consistentlyDuration, consistentlyInterval).Should(Succeed(), "Some bindings have been created unexpectedly")
+
+			// Create a CRP with no scheduling policy specified, along with its associated policy snapshot.
+			createNilSchedulingPolicyCRPWithPolicySnapshot(crpName, policySnapshotName, nil)
+
+			// Create a new member cluster and mark it as healthy.
+			createMemberCluster(leavingMemberClusterName, nil)
+			markClusterAsHealthy(leavingMemberClusterName)
+
+			// Verify that a binding has been created for the cluster.
+			scheduledBindingsCreatedActual := scheduledBindingsCreatedOrUpdatedForClustersActual(clustersBeforeLeaving, updatedZeroScoreByCluster, crpKey, policySnapshotName)
+			Eventually(scheduledBindingsCreatedActual, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to create the expected set of bindings")
+			Consistently(scheduledBindingsCreatedActual, consistentlyDuration, consistentlyInterval).Should(Succeed(), "Failed to create the expected set of bindings")
+
+			// Mark the cluster as leaving.
+			markClusterAsLeaving(leavingMemberClusterName)
+		})
+
+		It("can add another healthy cluster to trigger a scheduling cycle", func() {
+			createMemberCluster(newMemberClusterName, nil)
+			markClusterAsHealthy(newMemberClusterName)
+		})
+
+		It("should create a scheduled binding for the new cluster and keep the binding for the leaving cluster", func() {
+			// The binding for the new cluster shows that a scheduling cycle has run while the
+			// other cluster is leaving.
+			scheduledBindingsCreatedActual := scheduledBindingsCreatedOrUpdatedForClustersActual(clustersWhileLeaving, updatedZeroScoreByCluster, crpKey, policySnapshotName)
+			Eventually(scheduledBindingsCreatedActual, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to create the expected set of bindings")
+			Consistently(scheduledBindingsCreatedActual, consistentlyDuration, consistentlyInterval).Should(Succeed(), "Failed to create the expected set of bindings")
+		})
+
+		It("can let the leaving cluster leave", func() {
+			markClusterAsLeft(leavingMemberClusterName)
+		})
+
+		It("should mark the binding for the cluster that has left as unscheduled", func() {
+			// The binding was never bound in this suite, so the state it had before being unscheduled is scheduled.
+			previousStateByUnscheduledCluster := map[string]placementv1beta1.BindingState{
+				leavingMemberClusterName: placementv1beta1.BindingStateScheduled,
+			}
+			unscheduledBindingsCreatedActual := unscheduledBindingsCreatedOrUpdatedForClustersActual([]string{leavingMemberClusterName}, previousStateByUnscheduledCluster, updatedZeroScoreByCluster, crpKey, policySnapshotName)
+			Eventually(unscheduledBindingsCreatedActual, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to mark the binding as unscheduled")
+			Consistently(unscheduledBindingsCreatedActual, consistentlyDuration, consistentlyInterval).Should(Succeed(), "Failed to mark the binding as unscheduled")
+		})
+
+		It("should keep the scheduled bindings for the other clusters", func() {
+			scheduledBindingsCreatedActual := scheduledBindingsCreatedOrUpdatedForClustersActual(clustersAfterLeft, updatedZeroScoreByCluster, crpKey, policySnapshotName)
+			Eventually(scheduledBindingsCreatedActual, eventuallyDuration, eventuallyInterval).Should(Succeed(), "Failed to create the expected set of bindings")
+			Consistently(scheduledBindingsCreatedActual, consistentlyDuration, consistentlyInterval).Should(Succeed(), "Failed to create the expected set of bindings")
+		})
+
+		AfterAll(func() {
+			// Delete the CRP.
+			ensurePlacementAndAllRelatedResourcesDeletion(crpKey)
+
+			// Delete the provisional clusters. markClusterAsLeft is a no-op for a cluster that is gone or
+			// was never created, so the cleanup does not hide the failure of an earlier step.
+			markClusterAsLeft(leavingMemberClusterName)
+			markClusterAsLeft(newMemberClusterName)
 		})
 	})
 })

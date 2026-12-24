@@ -33,17 +33,30 @@ import (
 )
 
 // classifyBindings categorizes bindings into the following groups:
-//   - bound bindings, i.e., bindings that are associated with a normally operating cluster and
-//     have been cleared for processing by the dispatcher; and
-//   - scheduled bindings, i.e., bindings that have been associated with a normally operating cluster,
-//     but have not yet been cleared for processing by the dispatcher; and
-//   - dangling bindings, i.e., bindings that are associated with a cluster that is no longer in
-//     a normally operating state (the cluster has left the fleet, or is in the state of leaving),
-//     yet has not been marked as unscheduled by the scheduler; and
+//   - bound bindings, i.e., bindings that are associated with a cluster that is still in the fleet
+//     and have been cleared for processing by the dispatcher; and
+//   - scheduled bindings, i.e., bindings that have been associated with a cluster that is still in
+//     the fleet, but have not yet been cleared for processing by the dispatcher; and
+//   - dangling bindings, i.e., bindings that are associated with a cluster that has left the fleet
+//     (its member cluster object is gone), yet has not been marked as unscheduled by the scheduler; and
 //   - unscheduled bindings, i.e., bindings that are marked to be removed by the scheduler; and
 //   - obsolete bindings, i.e., bindings that are no longer associated with the latest scheduling
 //     policy; and
 //   - deleting bindings, i.e., bindings that have a deletionTimeStamp on them.
+//
+// Note that a cluster that is leaving the fleet (its member cluster object has a deletionTimestamp
+// but is not gone yet) is not considered as having left; its bindings are classified by their
+// state and policy snapshot like those of any other cluster. This matches the member cluster
+// watcher, which does not ask the scheduler to act on a cluster until it has left; marking a
+// binding as dangling earlier would race with the cluster's leave process and could remove the
+// placed resources from the cluster.
+//
+// The leaving cluster is still ineligible for scheduling (see the cluster eligibility checker):
+//   - it receives no new bindings;
+//   - its obsolete bindings, i.e., those of an older scheduling policy snapshot, are still
+//     unscheduled, as they are for any other ineligible cluster;
+//   - for a placement of the PickFixed type, the policy snapshot status reports it as an
+//     ineligible target, even though its up-to-date binding is kept.
 func classifyBindings(policy placementv1beta1.PolicySnapshotObj, bindings []placementv1beta1.BindingObj, clusters []clusterv1beta1.MemberCluster) (bound, scheduled, obsolete, unscheduled, dangling, deleting []placementv1beta1.BindingObj) {
 	// Pre-allocate arrays.
 	bound = make([]placementv1beta1.BindingObj, 0, len(bindings))
@@ -53,16 +66,16 @@ func classifyBindings(policy placementv1beta1.PolicySnapshotObj, bindings []plac
 	dangling = make([]placementv1beta1.BindingObj, 0, len(bindings))
 	deleting = make([]placementv1beta1.BindingObj, 0, len(bindings))
 
-	// Build a map for clusters for quick lookup.
-	clusterMap := make(map[string]clusterv1beta1.MemberCluster)
-	for _, cluster := range clusters {
-		clusterMap[cluster.Name] = cluster
+	// Build a set of the names of all clusters in the fleet (incl. the leaving ones) for quick lookup.
+	presentClusters := make(map[string]bool, len(clusters))
+	for idx := range clusters {
+		presentClusters[clusters[idx].Name] = true
 	}
 
 	for idx := range bindings {
 		binding := bindings[idx]
 		bindingSpec := binding.GetBindingSpec()
-		targetCluster, isTargetClusterPresent := clusterMap[bindingSpec.TargetCluster]
+		isTargetClusterPresent := presentClusters[bindingSpec.TargetCluster]
 
 		switch {
 		case !binding.GetDeletionTimestamp().IsZero():
@@ -71,13 +84,14 @@ func classifyBindings(policy placementv1beta1.PolicySnapshotObj, bindings []plac
 		case bindingSpec.State == placementv1beta1.BindingStateUnscheduled:
 			// we need to remember those bindings so that we will not create another one.
 			unscheduled = append(unscheduled, binding)
-		case !isTargetClusterPresent || !targetCluster.GetDeletionTimestamp().IsZero():
+		case !isTargetClusterPresent:
 			// Check if the binding is now dangling, i.e., it is associated with a cluster that
-			// is no longer in normal operations, but is still of a scheduled or bound state.
+			// has left the fleet, but is still of a scheduled or bound state.
 			//
 			// Note that this check is solely for the purpose of detecting a situation where
-			// bindings are stranded on a leaving/left cluster; it does not perform any binding
-			// association eligibility check for the cluster.
+			// bindings are stranded on a left cluster; it does not perform any binding
+			// association eligibility check for the cluster. A cluster that is still leaving
+			// is deliberately not matched here.
 			dangling = append(dangling, binding)
 		case bindingSpec.SchedulingPolicySnapshotName != policy.GetName():
 			// The binding is in the scheduled or bound state, but is no longer associated
