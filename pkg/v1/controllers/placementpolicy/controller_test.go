@@ -19,6 +19,7 @@ package placementpolicy
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,7 +87,7 @@ func TestReconcilePreservesClaimCountOnFailedRound(t *testing.T) {
 		}).
 		Build()
 
-	r := NewReconciler(c, c, snapshotStub{})
+	r := NewReconciler(c, c, snapshotStub{}, nil)
 	_, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "pp"}})
 	if !errors.Is(err, listErr) {
 		t.Fatalf("Reconcile() = %v, want the claim list error %v so the round is retried", err, listErr)
@@ -114,7 +115,7 @@ func TestReconcileIgnoresDeletedPolicy(t *testing.T) {
 		t.Fatalf("AddToScheme() = %v, want no error", err)
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).Build()
-	r := NewReconciler(c, c, snapshotStub{})
+	r := NewReconciler(c, c, snapshotStub{}, nil)
 
 	for _, name := range []types.NamespacedName{{Namespace: "default", Name: "gone"}, {Name: "gone"}} {
 		res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: name})
@@ -124,6 +125,46 @@ func TestReconcileIgnoresDeletedPolicy(t *testing.T) {
 		if res.RequeueAfter != 0 {
 			t.Errorf("Reconcile(%v) requeued after %v, want no requeue for a policy that no longer exists", name, res.RequeueAfter)
 		}
+	}
+}
+
+// TestReconcileNamesClaimsADeletedPolicyWaitsFor pins that a policy whose deletion is held by a
+// cluster claim a provider has yet to release says which claim: nothing else names it, and the
+// policy, and a namespace deleted around it, otherwise just hang.
+func TestReconcileNamesClaimsADeletedPolicyWaitsFor(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := kfplacementv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	policy := &kfplacementv1alpha1.PlacementPolicy{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "pp", UID: "pp-uid", Finalizers: []string{claimCleanupFinalizer}, DeletionTimestamp: ptr.To(metav1.Now())},
+	}
+	before := metav1.Condition{Type: kfplacementv1alpha1.PlacementPolicyCondTypeScheduled, Status: metav1.ConditionFalse, Reason: "SomeReason", Message: "from the last scheduling round"}
+	meta.SetStatusCondition(&policy.Status.Conditions, before)
+	held := &kfclusterv1alpha1.ClusterClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: claimName(policy, 0), UID: "held-uid", Labels: claimOwnershipLabels(policy), Finalizers: []string{kfclusterv1alpha1.FulfillerFinalizer}},
+		Spec:       kfclusterv1alpha1.ClusterClaimSpec{PlacementPolicyRef: policyReference(policy)},
+	}
+	c := withIndexes(fake.NewClientBuilder().WithScheme(scheme)).WithObjects(policy, held).WithStatusSubresource(policy).Build()
+	r := NewReconciler(c, c, snapshotStub{}, nil)
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "pp"}}
+
+	// Twice: the second round finds the message in place and must not fail on it.
+	for range 2 {
+		if _, err := r.Reconcile(context.Background(), req); err != nil {
+			t.Fatalf("Reconcile() = %v, want no error", err)
+		}
+	}
+	fetched := &kfplacementv1alpha1.PlacementPolicy{}
+	if err := c.Get(context.Background(), req.NamespacedName, fetched); err != nil {
+		t.Fatalf("Get() = %v, want the policy still held by its claim", err)
+	}
+	got := meta.FindStatusCondition(fetched.Status.Conditions, kfplacementv1alpha1.PlacementPolicyCondTypeScheduled)
+	if got == nil || !strings.Contains(got.Message, held.Name) || got.Status != before.Status || got.Reason != before.Reason {
+		t.Errorf("Reconcile() left the Scheduled condition as %+v, want its message to name claim %s and its status and reason kept", got, held.Name)
 	}
 }
 
@@ -147,7 +188,7 @@ func TestReconcileBacksOffWhileRoleIsHeld(t *testing.T) {
 		WithObjects(policy, cluster).
 		WithStatusSubresource(policy).
 		Build()
-	r := NewReconciler(c, c, snapshotStub{})
+	r := NewReconciler(c, c, snapshotStub{}, nil)
 	r.eligibility = allEligible{}
 	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "pp"}}
 
@@ -253,7 +294,7 @@ func TestReconcileSchedulesWithoutSnapshot(t *testing.T) {
 				WithObjects(policy, gone).
 				WithStatusSubresource(policy).
 				Build()
-			r := NewReconciler(c, c, failingSnapshotter{err: tc.snapshotErr})
+			r := NewReconciler(c, c, failingSnapshotter{err: tc.snapshotErr}, nil)
 			r.eligibility = allEligible{}
 			req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "pp"}}
 
@@ -322,7 +363,7 @@ func TestReconcileReleasesRoleOnInvalidSelectors(t *testing.T) {
 		}},
 	}}
 	c := withIndexes(fake.NewClientBuilder().WithScheme(scheme)).WithObjects(policy).WithStatusSubresource(policy).Build()
-	r := NewReconciler(c, c, snapshotStub{})
+	r := NewReconciler(c, c, snapshotStub{}, nil)
 	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "pp"}}
 
 	if _, err := r.Reconcile(context.Background(), req); err != nil {
@@ -337,5 +378,94 @@ func TestReconcileReleasesRoleOnInvalidSelectors(t *testing.T) {
 	}
 	if cond := meta.FindStatusCondition(fetched.Status.Conditions, kfplacementv1alpha1.PlacementPolicyCondTypeScheduled); cond == nil || cond.Reason != reasonInvalidClusterSelectors {
 		t.Errorf("Reconcile() Scheduled condition = %v, want reason %q", cond, reasonInvalidClusterSelectors)
+	}
+}
+
+// TestWantedClaimsReservedNamespace pins that a policy in a namespace KubeFleet or Kubernetes
+// reserves wants no cluster claim, whatever its selectors ask for: nothing there is eligible for
+// placement, so no cluster is provisioned on its behalf, and the policy is told why.
+func TestWantedClaimsReservedNamespace(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := kfclusterv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("AddToScheme() = %v, want no error", err)
+	}
+	class := openClass()
+	class.Annotations = map[string]string{kfclusterv1alpha1.IsDefaultClusterProviderClassAnnotation: "true"}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(class).Build()
+	r := NewReconciler(c, c, snapshotStub{}, nil)
+	outcomes := []selectorOutcome{{counts: resolvedCounts{desired: 1, minimum: 1}, whenUnfulfilled: kfplacementv1alpha1.WhenUnfulfilledOptionAddClusterClaim}}
+
+	testCases := []struct {
+		namespace string
+		want      int
+		wantNote  bool
+	}{
+		{namespace: "default", want: 1},
+		{namespace: "fleet-system", wantNote: true},
+		{namespace: "kube-public", wantNote: true},
+		{namespace: "", want: 1}, // a cluster-scoped policy
+	}
+	for _, tc := range testCases {
+		t.Run(tc.namespace, func(t *testing.T) {
+			policy := &kfplacementv1alpha1.PlacementPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: tc.namespace, Name: "pp"}}
+			wanted, note, err := r.wantedClaims(context.Background(), policy, outcomes)
+			if err != nil {
+				t.Fatalf("wantedClaims() = %v, want no error", err)
+			}
+			if len(wanted) != tc.want || (note != "") != tc.wantNote {
+				t.Errorf("wantedClaims() = %d claims (note %q), want %d and a note: %t", len(wanted), note, tc.want, tc.wantNote)
+			}
+			// A policy that asks for no claim is told nothing, wherever it is.
+			if _, note, _ := r.wantedClaims(context.Background(), policy, nil); note != "" {
+				t.Errorf("wantedClaims(no selectors) note = %q, want none", note)
+			}
+		})
+	}
+}
+
+// TestReconcileClassLookupFailure pins that a cluster provider class that cannot be looked up
+// leaves the policy's claims alone -- reconciling them against no class would withdraw them --
+// while the scheduling status is still written and the error is returned for a retry.
+func TestReconcileClassLookupFailure(t *testing.T) {
+	scheme := runtime.NewScheme()
+	for _, add := range []func(*runtime.Scheme) error{kfplacementv1alpha1.AddToScheme, kfclusterv1alpha1.AddToScheme, clusterv1beta1.AddToScheme} {
+		if err := add(scheme); err != nil {
+			t.Fatalf("AddToScheme() = %v, want no error", err)
+		}
+	}
+	policy := &kfplacementv1alpha1.PlacementPolicy{ObjectMeta: metav1.ObjectMeta{Name: "pp", Namespace: "default", UID: "pp-uid", Generation: 1}}
+	claim := &kfclusterv1alpha1.ClusterClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: claimName(policy, 0), Labels: claimOwnershipLabels(policy)},
+		Spec:       kfclusterv1alpha1.ClusterClaimSpec{PlacementPolicyRef: policyReference(policy)},
+	}
+	lookupErr := errors.New("the API server is unwell")
+	c := withIndexes(fake.NewClientBuilder().WithScheme(scheme)).
+		WithObjects(policy, claim).
+		WithStatusSubresource(policy).
+		WithInterceptorFuncs(interceptor.Funcs{
+			List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				if _, isClasses := list.(*kfclusterv1alpha1.ClusterProviderClassList); isClasses {
+					return lookupErr
+				}
+				return cl.List(ctx, list, opts...)
+			},
+		}).
+		Build()
+	r := NewReconciler(c, c, snapshotStub{}, nil)
+	r.eligibility = allEligible{}
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "default", Name: "pp"}}
+
+	if _, err := r.Reconcile(context.Background(), req); !errors.Is(err, lookupErr) {
+		t.Fatalf("Reconcile() = %v, want the class lookup error %v so the round is retried", err, lookupErr)
+	}
+	if err := c.Get(context.Background(), client.ObjectKeyFromObject(claim), &kfclusterv1alpha1.ClusterClaim{}); err != nil {
+		t.Errorf("Get(claim) = %v, want the claim left in place", err)
+	}
+	fetched := &kfplacementv1alpha1.PlacementPolicy{}
+	if err := c.Get(context.Background(), req.NamespacedName, fetched); err != nil {
+		t.Fatalf("Get() = %v, want no error", err)
+	}
+	if meta.FindStatusCondition(fetched.Status.Conditions, kfplacementv1alpha1.PlacementPolicyCondTypeScheduled) == nil {
+		t.Errorf("Reconcile() wrote no Scheduled condition, want the scheduling status written")
 	}
 }
