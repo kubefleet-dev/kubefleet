@@ -118,6 +118,10 @@ type Reconciler struct {
 	// snapshots provides the resource snapshot a new binding rolls out.
 	snapshots snapshotter
 
+	// namespaces says which namespaces are eligible for placement; nil excludes only the
+	// reserved ones.
+	namespaces interface{ AllowsNamespace(string) bool }
+
 	// roleBackoff paces the retries of a policy whose binding manager role another process
 	// holds; a round that completes resets the policy's backoff.
 	roleBackoff workqueue.TypedRateLimiter[runtime.Request]
@@ -154,6 +158,16 @@ func WithMaxConcurrentClusterClaims(n int32) Option {
 		if n >= 1 {
 			r.maxConcurrentClaims = n
 		}
+	}
+}
+
+// WithNamespaceEligibility sets what decides whether a namespace is eligible for placement: the
+// checker the resource snapshot manager uses, so that a policy in a namespace the operator has
+// excluded, whose resources are never placed, has no cluster provisioned for it either. Without
+// it only the namespaces KubeFleet and Kubernetes reserve are excluded.
+func WithNamespaceEligibility(checker interface{ AllowsNamespace(string) bool }) Option {
+	return func(r *Reconciler) {
+		r.namespaces = checker
 	}
 }
 
@@ -466,7 +480,7 @@ func (r *Reconciler) updateStatus(ctx context.Context, policy kfplacementv1alpha
 
 // whyNoClaimsIn returns why policies in the namespace get no cluster claims, or "" when they do.
 func (r *Reconciler) whyNoClaimsIn(namespace string) string {
-	if utils.IsReservedNamespace(namespace) {
+	if utils.IsReservedNamespace(namespace) || (r.namespaces != nil && !r.namespaces.AllowsNamespace(namespace)) {
 		return "no cluster claims are issued: the policy is in a namespace that is ineligible for placement"
 	}
 	return ""
