@@ -821,6 +821,16 @@ func (in *PlacementPolicySpec) DeepCopyInto(out *PlacementPolicySpec) {
 		*out = new(SyncStrategy)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.ClusterProviderClassName != nil {
+		in, out := &in.ClusterProviderClassName, &out.ClusterProviderClassName
+		*out = new(string)
+		**out = **in
+	}
+	if in.MaxConcurrentClusterClaims != nil {
+		in, out := &in.MaxConcurrentClusterClaims, &out.MaxConcurrentClusterClaims
+		*out = new(int32)
+		**out = **in
+	}
 	if in.Tolerations != nil {
 		in, out := &in.Tolerations, &out.Tolerations
 		*out = make([]Toleration, len(*in))
