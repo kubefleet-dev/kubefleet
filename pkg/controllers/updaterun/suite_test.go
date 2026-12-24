@@ -131,6 +131,7 @@ var _ = BeforeSuite(func() {
 	}
 	updateRunReconciler = &Reconciler{
 		Client:                   k8sClient,
+		UncachedReader:           mgr.GetAPIReader(),
 		InformerManager:          dynamicInformerManager,
 		ResourceSelectorResolver: resourceSelectorResolver,
 		ResourceSnapshotResolver: controller.NewResourceSnapshotResolver(mgr.GetClient(), mgr.GetScheme()),

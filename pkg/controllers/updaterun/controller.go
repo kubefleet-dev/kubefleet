@@ -58,6 +58,10 @@ var (
 type Reconciler struct {
 	client.Client
 	recorder events.EventRecorder
+
+	// UncachedReader reads current placement, binding, and membership data for an initialized plan.
+	UncachedReader client.Reader
+
 	// the informer contains the cache for all the resources we need to check the resource scope.
 	InformerManager informer.Manager
 
@@ -131,7 +135,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtim
 		}
 
 		// Initialize the updateRun.
-		if toBeUpdatedBindings, toBeDeletedBindings, reconcileErr = r.initialize(ctx, updateRun); reconcileErr != nil {
+		if reconcileErr = r.initialize(ctx, updateRun); reconcileErr != nil {
 			klog.ErrorS(reconcileErr, "Failed to initialize the updateRun", "updateRun", runObjRef)
 			// errStagedUpdatedAborted cannot be retried.
 			if errors.Is(reconcileErr, errStagedUpdatedAborted) {
@@ -139,8 +143,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtim
 			}
 			return runtime.Result{}, reconcileErr
 		}
-		updatingStageIndex = 0 // start from the first stage (typically for Initialize or Run states).
 		klog.V(2).InfoS("Initialized the updateRun", "state", state, "updateRun", runObjRef)
+		if state == placementv1beta1.StateInitialize {
+			return runtime.Result{}, nil
+		}
 	} else {
 		klog.V(2).InfoS("The updateRun is initialized", "state", state, "updateRun", runObjRef)
 		// Check if the updateRun is finished.
@@ -149,16 +155,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtim
 			klog.V(2).InfoS("The updateRun is finished", "finishedSuccessfully", finishedCond.Status, "updateRun", runObjRef)
 			return runtime.Result{}, nil
 		}
-		// Validate the updateRun status to ensure the update can be continued and get the updating stage index and cluster indices.
-		if updatingStageIndex, toBeUpdatedBindings, toBeDeletedBindings, reconcileErr = r.validate(ctx, updateRun); reconcileErr != nil {
-			klog.ErrorS(reconcileErr, "Failed to validate the updateRun", "updateRun", runObjRef)
-			// errStagedUpdatedAborted cannot be retried.
-			if errors.Is(reconcileErr, errStagedUpdatedAborted) {
-				return runtime.Result{}, r.recordUpdateRunFailed(ctx, updateRun, reconcileErr.Error())
-			}
-			return runtime.Result{}, reconcileErr
+	}
+	// Resolve the captured plan against current bindings even on the first dispatch.
+	if updatingStageIndex, toBeUpdatedBindings, toBeDeletedBindings, reconcileErr = r.validate(ctx, updateRun); reconcileErr != nil {
+		klog.ErrorS(reconcileErr, "Failed to validate the updateRun", "updateRun", runObjRef)
+		if errors.Is(reconcileErr, errStagedUpdatedAborted) {
+			return runtime.Result{}, r.recordUpdateRunFailed(ctx, updateRun, reconcileErr.Error())
 		}
-		klog.V(2).InfoS("The updateRun is validated", "updateRun", runObjRef)
+		return runtime.Result{}, reconcileErr
 	}
 
 	// The previous run is completed but the update to the status failed.

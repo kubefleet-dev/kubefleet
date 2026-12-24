@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/condition"
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller"
@@ -903,12 +904,16 @@ func TestExecuteUpdatingStage_Error(t *testing.T) {
 			ctx := context.Background()
 			scheme := runtime.NewScheme()
 			_ = placementv1beta1.AddToScheme(scheme)
+			_ = clusterv1beta1.AddToScheme(scheme)
 
 			var fakeClient client.Client
 			objs := make([]client.Object, len(tt.bindings))
 			for i := range tt.bindings {
 				objs[i] = tt.bindings[i]
 			}
+			stage := &tt.updateRun.Status.UpdateStrategySnapshot.Stages[0]
+			stage.LabelSelector = &metav1.LabelSelector{}
+			objs = append(objs, &clusterv1beta1.MemberCluster{ObjectMeta: metav1.ObjectMeta{Name: "cluster-1"}})
 			if tt.interceptorFunc != nil {
 				fakeClient = interceptor.NewClient(
 					fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build(),
@@ -919,32 +924,112 @@ func TestExecuteUpdatingStage_Error(t *testing.T) {
 			}
 
 			r := &Reconciler{
-				Client: fakeClient,
+				Client:         fakeClient,
+				UncachedReader: fakeClient,
 			}
 
-			// Execute the stage.
 			waitTime, gotErr := r.executeUpdatingStage(ctx, tt.updateRun, 0, tt.bindings, 1)
-
-			// Verify error expectation.
 			if (tt.wantErr != nil) != (gotErr != nil) {
-				t.Fatalf("executeUpdatingStage() want error: %v, got error: %v", tt.wantErr, gotErr)
+				t.Fatalf("executeUpdatingStage() error = %v, want %v", gotErr, tt.wantErr)
 			}
-
-			// Verify error message contains expected substring.
-			if tt.wantErr != nil && gotErr != nil {
-				if errors.Is(gotErr, errStagedUpdatedAborted) != tt.wantAbortErr {
-					t.Fatalf("executeUpdatingStage() want abort error: %v, got error: %v", tt.wantAbortErr, gotErr)
-				}
-				if !strings.Contains(gotErr.Error(), tt.wantErr.Error()) {
-					t.Fatalf("executeUpdatingStage() want error: %v, got error: %v", tt.wantErr, gotErr)
+			if tt.wantErr != nil {
+				if errors.Is(gotErr, errStagedUpdatedAborted) != tt.wantAbortErr || !strings.Contains(gotErr.Error(), tt.wantErr.Error()) {
+					t.Fatalf("executeUpdatingStage() error = %v, want %v (aborted: %v)", gotErr, tt.wantErr, tt.wantAbortErr)
 				}
 			}
-
-			// Verify wait time.
 			if waitTime != tt.wantWaitTime {
-				t.Fatalf("executeUpdatingStage() want waitTime: %v, got waitTime: %v", tt.wantWaitTime, waitTime)
+				t.Fatalf("executeUpdatingStage() wait time = %v, want %v", waitTime, tt.wantWaitTime)
 			}
 		})
+	}
+}
+
+func TestExecuteUpdatingStageMembership(t *testing.T) {
+	tests := []struct {
+		name       string
+		member     *clusterv1beta1.MemberCluster
+		readErr    error
+		wantReason string
+	}{
+		{name: "missing member", wantReason: condition.MemberClusterDepartedReason},
+		{
+			name: "deleting member",
+			member: &clusterv1beta1.MemberCluster{ObjectMeta: metav1.ObjectMeta{
+				Name: "target", Labels: map[string]string{"stage": "first"},
+				DeletionTimestamp: new(metav1.Now()), Finalizers: []string{"test/finalizer"},
+			}},
+			wantReason: condition.MemberClusterDepartedReason,
+		},
+		{
+			name: "live member moved to another stage",
+			member: &clusterv1beta1.MemberCluster{ObjectMeta: metav1.ObjectMeta{
+				Name: "target", Labels: map[string]string{"stage": "later"},
+			}},
+			wantReason: condition.StageSelectorMismatchReason,
+		},
+		{name: "read failure retries", readErr: apierrors.NewServiceUnavailable("test failure")},
+	}
+	for _, run := range []placementv1beta1.UpdateRunObj{&placementv1beta1.ClusterStagedUpdateRun{}, &placementv1beta1.StagedUpdateRun{}} {
+		for _, tt := range tests {
+			t.Run(fmt.Sprintf("%T/%s", run, tt.name), func(t *testing.T) {
+				run := run.DeepCopyObject().(placementv1beta1.UpdateRunObj)
+				run.SetGeneration(1)
+				status := run.GetUpdateRunStatus()
+				status.UpdateStrategySnapshot = &placementv1beta1.UpdateStrategySpec{
+					Stages: []placementv1beta1.StageConfig{{
+						Name: "first", LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"stage": "first"}},
+					}},
+				}
+				status.StagesStatus = []placementv1beta1.StageUpdatingStatus{{
+					StageName: "first", Clusters: []placementv1beta1.ClusterUpdatingStatus{{ClusterName: "target"}},
+				}}
+				scheme := runtime.NewScheme()
+				if err := clusterv1beta1.AddToScheme(scheme); err != nil {
+					t.Fatal(err)
+				}
+				cachedMember := &clusterv1beta1.MemberCluster{ObjectMeta: metav1.ObjectMeta{
+					Name: "target", Labels: map[string]string{"stage": "first"},
+				}}
+				cached := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cachedMember).Build()
+				builder := fake.NewClientBuilder().WithScheme(scheme)
+				if tt.member != nil {
+					builder.WithObjects(tt.member)
+				}
+				if tt.readErr != nil {
+					builder.WithInterceptorFuncs(interceptor.Funcs{Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+						return tt.readErr
+					}})
+				}
+				r := &Reconciler{Client: cached, UncachedReader: builder.Build()}
+				_, err := r.executeUpdatingStage(context.Background(), run, 0, nil, 1)
+				cluster := &status.StagesStatus[0].Clusters[0]
+				if tt.readErr != nil {
+					if !errors.Is(err, controller.ErrAPIServerError) || errors.Is(err, errStagedUpdatedAborted) || len(cluster.Conditions) != 0 {
+						t.Fatalf("executeUpdatingStage() error and cluster status = %v, %v, want retryable API error and no conditions", err, cluster.Conditions)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("executeUpdatingStage() = %v, want nil", err)
+				}
+				want := generateTrueConditionWithReason(run, placementv1beta1.ClusterUpdatingConditionSkipped, tt.wantReason)
+				if diff := cmp.Diff([]metav1.Condition{want}, cluster.Conditions, cmpopts.IgnoreFields(metav1.Condition{}, "LastTransitionTime", "Message")); diff != "" {
+					t.Errorf("executeUpdatingStage() cluster conditions mismatch (-want +got):\n%s", diff)
+				}
+				if !condition.IsConditionStatusTrue(meta.FindStatusCondition(status.StagesStatus[0].Conditions, string(placementv1beta1.StageUpdatingConditionSucceeded)), run.GetGeneration()) {
+					t.Fatalf("executeUpdatingStage() stage conditions = %v, want success after the only target was skipped", status.StagesStatus[0].Conditions)
+				}
+
+				// Once recorded, a skip is terminal even if the member rejoins and matches again.
+				r.UncachedReader = cached
+				if _, err := r.executeUpdatingStage(context.Background(), run, 0, nil, 1); err != nil {
+					t.Fatalf("executeUpdatingStage() after rejoin = %v, want nil", err)
+				}
+				if !isClusterUpdateSkipped(cluster, run.GetGeneration()) {
+					t.Errorf("executeUpdatingStage() after rejoin conditions = %v, want terminal skip", cluster.Conditions)
+				}
+			})
+		}
 	}
 }
 

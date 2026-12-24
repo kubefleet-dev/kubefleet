@@ -78,8 +78,8 @@ func (r *Reconciler) stopUpdatingStage(
 	for i := 0; i < len(updatingStageStatus.Clusters); i++ {
 		clusterStatus := &updatingStageStatus.Clusters[i]
 		clusterStartedCond := meta.FindStatusCondition(clusterStatus.Conditions, string(placementv1beta1.ClusterUpdatingConditionStarted))
-		if !condition.IsConditionStatusTrue(clusterStartedCond, updateRun.GetGeneration()) {
-			// Cluster has not started updating therefore no need to do anything.
+		if !condition.IsConditionStatusTrue(clusterStartedCond, updateRun.GetGeneration()) || isClusterUpdateSkipped(clusterStatus, updateRun.GetGeneration()) {
+			// Never dispatch an unstarted or skipped cluster while stopping.
 			continue
 		}
 
