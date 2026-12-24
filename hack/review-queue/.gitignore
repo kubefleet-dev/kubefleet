@@ -1,0 +1,5 @@
+# Written by build.py.
+data.json
+data.js
+.cache.json
+__pycache__/

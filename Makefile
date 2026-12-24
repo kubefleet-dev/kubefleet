@@ -207,6 +207,24 @@ reviewable: fmt vet lint staticcheck crd-verify ## Run all quality checks before
 	go mod tidy
 
 ## --------------------------------------
+## Review queue
+## --------------------------------------
+
+REVIEW_QUEUE_PAGE := hack/review-queue/index.html
+
+# Builds the page with the rules and page in this checkout, so local changes show up.
+.PHONY: review-queue
+review-queue: ## Build the review queue page from this checkout and open it
+	python3 hack/review-queue/build.py
+	@if [ "$$(uname)" = Darwin ] && open $(REVIEW_QUEUE_PAGE); then :; \
+	elif command -v xdg-open >/dev/null 2>&1 && xdg-open $(REVIEW_QUEUE_PAGE) >/dev/null 2>&1; then :; \
+	else echo "Open $(REVIEW_QUEUE_PAGE) in a browser."; fi
+
+.PHONY: review-queue-test
+review-queue-test: ## Run the review queue tests
+	python3 -m unittest discover -s hack/review-queue
+
+## --------------------------------------
 ## Code Generation
 ## --------------------------------------
 
