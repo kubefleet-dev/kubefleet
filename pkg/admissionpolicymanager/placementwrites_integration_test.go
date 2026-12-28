@@ -181,15 +181,21 @@ func TestPlacementWriteProtection(t *testing.T) {
 	policyManager, err = New(admin, &PolicyGeneratorConfigs{})
 	must(err)
 	must(policyManager.Start(ctx))
-	for _, obj := range []client.Object{&admv1.ValidatingAdmissionPolicy{}, &admv1.ValidatingAdmissionPolicyBinding{}} {
-		if err := admin.Get(ctx, client.ObjectKey{Name: placementWritePolicyName}, obj); !apierrors.IsNotFound(err) {
-			t.Errorf("Get(%T, %s) after removing generator = %v, want not found", obj, placementWritePolicyName, err)
+	for _, obj := range []struct {
+		resource client.Object
+		name     string
+	}{
+		{resource: &admv1.ValidatingAdmissionPolicy{}, name: placementWritePolicyName},
+		{resource: &admv1.ValidatingAdmissionPolicyBinding{}, name: placementWritePolicyBindingName},
+	} {
+		if err := admin.Get(ctx, client.ObjectKey{Name: obj.name}, obj.resource); !apierrors.IsNotFound(err) {
+			t.Errorf("Get(%T, %s) after removing generator = %v, want not found", obj.resource, obj.name, err)
 		}
 	}
 }
 
 func policyDenied(err error) bool {
-	return apierrors.IsForbidden(err) && strings.Contains(err.Error(), "fleet-protect-placement-internals") &&
+	return apierrors.IsForbidden(err) && strings.Contains(err.Error(), placementWritePolicyName) &&
 		strings.Contains(err.Error(), "only trusted writers may modify Fleet placement internals")
 }
 

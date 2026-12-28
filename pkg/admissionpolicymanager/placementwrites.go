@@ -27,7 +27,12 @@ import (
 	"github.com/kubefleet-dev/kubefleet/pkg/utils"
 )
 
-const placementWritePolicyName = "fleet-protect-placement-internals"
+const (
+	PlacementWriteVAPGeneratorName = "ProtectPlacementInternals"
+
+	placementWritePolicyName        = "fleet-builtin-protect-placement-internals"
+	placementWritePolicyBindingName = "fleet-builtin-protect-placement-internals-binding"
+)
 
 // PlacementWriteValidatingAdmissionPolicyGenerator protects Fleet's internal placement objects.
 type PlacementWriteValidatingAdmissionPolicyGenerator struct {
@@ -35,7 +40,7 @@ type PlacementWriteValidatingAdmissionPolicyGenerator struct {
 }
 
 func (g *PlacementWriteValidatingAdmissionPolicyGenerator) Name() string {
-	return placementWritePolicyName
+	return PlacementWriteVAPGeneratorName
 }
 
 func (g *PlacementWriteValidatingAdmissionPolicyGenerator) Validate() error {
@@ -122,7 +127,7 @@ func (g *PlacementWriteValidatingAdmissionPolicyGenerator) PoliciesWithBindings(
 			},
 		},
 		Bindings: []*admv1.ValidatingAdmissionPolicyBinding{{
-			ObjectMeta: metav1.ObjectMeta{Name: placementWritePolicyName},
+			ObjectMeta: metav1.ObjectMeta{Name: placementWritePolicyBindingName},
 			Spec: admv1.ValidatingAdmissionPolicyBindingSpec{
 				PolicyName:        placementWritePolicyName,
 				ValidationActions: []admv1.ValidationAction{admv1.Deny},

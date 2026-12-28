@@ -133,8 +133,10 @@ clients that share the hub agent's identity or an admin group. This feature
 requires the `admissionregistration.k8s.io/v1` policy and binding APIs and an enabled
 `ValidatingAdmissionPolicy` admission plugin. Restrict who can modify these admission configurations:
 `failurePolicy: Fail` does not protect requests if the policy or its binding is removed.
-Before turning off the admission policy manager, remove the `fleet-protect-placement-internals`
-binding and policy as a cluster administrator. Turning off the flag does not remove existing policies.
+Before turning off the admission policy manager, remove the
+`fleet-builtin-protect-placement-internals-binding` binding and
+`fleet-builtin-protect-placement-internals` policy as a cluster administrator. Turning off the flag
+does not remove existing policies.
 
 ## Parameters
 
