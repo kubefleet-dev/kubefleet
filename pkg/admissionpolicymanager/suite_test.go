@@ -61,14 +61,13 @@ const (
 	whitelistedUserGroup = "whitelisted-group"
 )
 
-// suitePolicyGeneratorConfigs returns the configuration that the policy manager runs with in this suite: all the
-// generators in DefaultPolicyGeneratorConfigsForV1APIs, with a whitelisted username and user group added to the
-// service accounts and token requests generator, plus the placement annotation generator, which must be enabled
-// explicitly.
+// suitePolicyGeneratorConfigs configures the generators covered by this suite. Placement write
+// protection is exercised separately in TestPlacementWriteProtection.
 //
 // The shared default configuration is copied rather than modified.
 func suitePolicyGeneratorConfigs() *PolicyGeneratorConfigs {
 	configs := *DefaultPolicyGeneratorConfigsForV1APIs
+	configs.PlacementWriteVAPGeneratorConfig = nil
 	svcAccountsAndTokenRequestsGen := *configs.SvcAccountsAndTokenRequestsVAPGeneratorConfig
 	svcAccountsAndTokenRequestsGen.WhitelistedUsernames = []string{whitelistedUsername}
 	svcAccountsAndTokenRequestsGen.WhitelistedUserGroups = []string{whitelistedUserGroup}

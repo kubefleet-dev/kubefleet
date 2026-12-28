@@ -33,6 +33,7 @@ import (
 type PolicyGeneratorConfigs struct {
 	PodsAndReplicaSetsVAPGeneratorConfig          *PodsAndReplicaSetsValidatingAdmissionPolicyGenerator              `json:"denyPodsAndReplicaSetsOutsideReservedNamespaces,omitempty"`
 	SvcAccountsAndTokenRequestsVAPGeneratorConfig *ServiceAccountsAndTokenRequestsValidatingAdmissionPolicyGenerator `json:"denyServiceAccountsAndTokenRequestsInReservedNamespaces,omitempty"`
+	PlacementWriteVAPGeneratorConfig              *PlacementWriteValidatingAdmissionPolicyGenerator                  `json:"protectPlacementInternals,omitempty"`
 	// The generator is not enabled in any of the default configurations and must be enabled explicitly. It should
 	// only be enabled if the workload controllers of kube-controller-manager have been disabled in the hub cluster;
 	// see AnnotatedForPlacementObjectsValidatingAdmissionPolicyGenerator for more information.
@@ -48,6 +49,7 @@ var DefaultPolicyGeneratorConfigsForV0APIs = &PolicyGeneratorConfigs{
 	SvcAccountsAndTokenRequestsVAPGeneratorConfig: &ServiceAccountsAndTokenRequestsValidatingAdmissionPolicyGenerator{
 		ReservedNamespacePrefixes: []string{utils.FleetNSNamePrefix, utils.KubeNSNamePrefix},
 	},
+	PlacementWriteVAPGeneratorConfig: &PlacementWriteValidatingAdmissionPolicyGenerator{},
 }
 
 // DefaultPolicyGeneratorConfigsForV1APIs is the default configuration of admission policy generators
@@ -61,6 +63,7 @@ var DefaultPolicyGeneratorConfigsForV1APIs = &PolicyGeneratorConfigs{
 	SvcAccountsAndTokenRequestsVAPGeneratorConfig: &ServiceAccountsAndTokenRequestsValidatingAdmissionPolicyGenerator{
 		ReservedNamespacePrefixes: []string{utils.FleetNSNamePrefix, utils.KubeNSNamePrefix},
 	},
+	PlacementWriteVAPGeneratorConfig: &PlacementWriteValidatingAdmissionPolicyGenerator{},
 }
 
 // Validate validates each generator configuration in the given PolicyGeneratorConfigs.

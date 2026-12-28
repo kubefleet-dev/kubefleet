@@ -2,3 +2,6 @@ denyServiceAccountsAndTokenRequestsInReservedNamespaces:
   ReservedNamespacePrefixes:
     - fleet-
     - kube-
+protectPlacementInternals:
+  WhitelistedUsernames:
+    - system:serviceaccount:fleet-system:hub-agent-sa

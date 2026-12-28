@@ -785,7 +785,7 @@ func checkInternalMemberClusterExists(name, namespace string) {
 	}, eventuallyDuration, eventuallyInterval).Should(Succeed())
 }
 
-func createWorkResource(name, namespace string) {
+func createWorkResource(writer client.Client, name, namespace string) {
 	testDeployment := appsv1.Deployment{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       "Deployment",
@@ -822,7 +822,7 @@ func createWorkResource(name, namespace string) {
 			},
 		},
 	}
-	Expect(hubClient.Create(ctx, &w)).Should(Succeed())
+	Expect(writer.Create(ctx, &w)).Should(Succeed())
 }
 
 // createWorkResources creates some resources on the hub cluster for testing purposes.
