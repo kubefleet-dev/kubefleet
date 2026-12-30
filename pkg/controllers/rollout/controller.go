@@ -165,10 +165,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, req runtime.Request) (runtim
 	}
 	klog.V(2).InfoS("Found the masterResourceSnapshot for the placement", "placement", placementObjRef, "masterResourceSnapshot", klog.KObj(masterResourceSnapshot))
 
-	// Note: there is a corner case that an override is in-between snapshots (the old one is marked as not the latest while the new one is not created yet)
-	// This will result in one of the override is removed by the rollout controller so the first instance of the updated cluster can experience
-	// a complete removal of the override effect following by applying the new override effect.
-	// TODO: detect this situation in the FetchAllMatchingOverridesForResourceSnapshot and retry here
 	matchedCRO, matchedRO, err := overrider.FetchAllMatchingOverridesForResourceSnapshot(ctx, r.Client, r.InformerManager, string(controller.GetObjectKeyFromRequest(req)), masterResourceSnapshot)
 	if err != nil {
 		klog.ErrorS(err, "Failed to find all matching overrides for the placement", "placement", placementObjRef)

@@ -395,6 +395,78 @@ var _ = Describe("Test the rollout Controller", func() {
 		}
 	})
 
+	Context("during cluster resource override snapshot rotation", func() {
+		It("should keep the previous override reference while another override still matches", func() {
+			rolloutCRP = clusterResourcePlacementForTest(testCRPName,
+				createPlacementPolicyForTest(placementv1beta1.PickNPlacementType, 1),
+				createPlacementRolloutStrategyForTest(placementv1beta1.RollingUpdateRolloutStrategyType, generateDefaultRollingUpdateConfig(), nil))
+			Expect(k8sClient.Create(ctx, rolloutCRP)).Should(Succeed())
+
+			resourceSnapshot := generateClusterResourceSnapshot(testCRPName, 0, true)
+			resourceSnapshot.Spec.SelectedResources = nil
+			var snapshots []*placementv1beta1.ClusterResourceOverrideSnapshot
+			for _, namespace := range []string{"ns-a", "ns-b"} {
+				resourceSnapshot.Spec.SelectedResources = append(resourceSnapshot.Spec.SelectedResources, placementv1beta1.ResourceContent{
+					RawExtension: runtime.RawExtension{Raw: fmt.Appendf(nil, `{"apiVersion":"v1","kind":"Namespace","metadata":{"name":%q}}`, namespace)},
+				})
+				overrideName := "cro-" + testCRPName + "-" + namespace
+				snapshot := generateClusterResourceOverrideSnapshot(overrideName, testCRPName)
+				snapshot.Spec.OverrideSpec.ClusterResourceSelectors[0].Name = namespace
+				override := &placementv1beta1.ClusterResourceOverride{
+					ObjectMeta: metav1.ObjectMeta{Name: overrideName},
+					Spec:       snapshot.Spec.OverrideSpec,
+				}
+				Expect(k8sClient.Create(ctx, override)).Should(Succeed())
+				DeferCleanup(func() error { return k8sClient.Delete(ctx, override) })
+				snapshot.OwnerReferences = []metav1.OwnerReference{
+					*metav1.NewControllerRef(override, placementv1beta1.GroupVersion.WithKind(placementv1beta1.ClusterResourceOverrideKind)),
+				}
+				Expect(k8sClient.Create(ctx, snapshot)).Should(Succeed())
+				DeferCleanup(func() error { return k8sClient.Delete(ctx, snapshot) })
+				snapshots = append(snapshots, snapshot)
+			}
+			Expect(k8sClient.Create(ctx, resourceSnapshot)).Should(Succeed())
+			resourceSnapshots = append(resourceSnapshots, resourceSnapshot)
+
+			memberCluster := generateMemberCluster(0, "cluster-"+utils.RandStr())
+			Expect(k8sClient.Create(ctx, memberCluster)).Should(Succeed())
+			DeferCleanup(func() error { return k8sClient.Delete(ctx, memberCluster) })
+			binding := generateClusterResourceBinding(placementv1beta1.BindingStateScheduled, resourceSnapshot.Name, memberCluster.Name)
+			Expect(k8sClient.Create(ctx, binding)).Should(Succeed())
+			bindings = append(bindings, binding)
+			bindingObjs := controller.ConvertCRBArrayToBindingObjs(bindings)
+			wantOverrides := []string{snapshots[0].Name, snapshots[1].Name}
+			waitUntilRolloutCompleted(bindingObjs, wantOverrides, nil)
+
+			By("Marking only the first override snapshot inactive and triggering rollout")
+			snapshots[0].Labels[placementv1beta1.IsLatestSnapshotLabel] = "false"
+			Expect(k8sClient.Update(ctx, snapshots[0])).Should(Succeed())
+			resourceSnapshot.Labels[placementv1beta1.IsLatestSnapshotLabel] = "false"
+			Expect(k8sClient.Update(ctx, resourceSnapshot)).Should(Succeed())
+			newResourceSnapshot := generateClusterResourceSnapshot(testCRPName, 1, true)
+			newResourceSnapshot.Spec.SelectedResources = resourceSnapshot.Spec.SelectedResources
+			Expect(k8sClient.Create(ctx, newResourceSnapshot)).Should(Succeed())
+			resourceSnapshots = append(resourceSnapshots, newResourceSnapshot)
+
+			By("Checking that rollout does not drop the first override reference during the gap")
+			bindingKey := types.NamespacedName{Name: binding.Name}
+			Consistently(func() error {
+				_, err := checkIfBindingUpdatedWithOverrides(bindingKey, wantOverrides, nil)
+				return err
+			}, timeout, interval).Should(Succeed())
+
+			By("Publishing the replacement override snapshot")
+			replacement := generateClusterResourceOverrideSnapshot(snapshots[0].Labels[placementv1beta1.OverrideTrackingLabel], testCRPName)
+			replacement.Name = fmt.Sprintf(placementv1beta1.OverrideSnapshotNameFmt, replacement.Labels[placementv1beta1.OverrideTrackingLabel], 1)
+			replacement.Labels[placementv1beta1.OverrideIndexLabel] = "1"
+			replacement.OwnerReferences = snapshots[0].OwnerReferences
+			replacement.Spec = *snapshots[0].Spec.DeepCopy()
+			Expect(k8sClient.Create(ctx, replacement)).Should(Succeed())
+			DeferCleanup(func() error { return k8sClient.Delete(ctx, replacement) })
+			waitUntilRolloutCompleted(bindingObjs, []string{replacement.Name, snapshots[1].Name}, nil)
+		})
+	})
+
 	It("Should rollout all the selected bindings when the rollout strategy is not set", func() {
 		// create CRP
 		var targetCluster int32 = 11
