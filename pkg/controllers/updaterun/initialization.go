@@ -556,6 +556,9 @@ func (r *Reconciler) recordOverrideSnapshots(ctx context.Context, placement plac
 	matchedCRO, matchedRO, err := overrider.FetchAllMatchingOverridesForResourceSnapshot(ctx, r.Client, r.InformerManager, controller.GetObjectKeyFromNamespaceName(placementKey.Namespace, placementKey.Name), masterResourceSnapshot)
 	if err != nil {
 		klog.ErrorS(err, "Failed to find all matching overrides for the stagedUpdateRun", "resourceSnapshot", resourceSnapshotRef, "updateRun", updateRunRef)
+		if errors.Is(err, overrider.ErrOverrideSnapshotNotReady) {
+			return err
+		}
 		// no more retries here.
 		return fmt.Errorf("%w: %s", errValidationFailed, err.Error())
 	}

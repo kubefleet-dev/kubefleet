@@ -41,6 +41,9 @@ import (
 	"github.com/kubefleet-dev/kubefleet/pkg/utils/informer"
 )
 
+// ErrOverrideSnapshotNotReady indicates that a matching override has no latest snapshot yet.
+var ErrOverrideSnapshotNotReady = errors.New("override snapshot is not ready")
+
 // FetchAllMatchingOverridesForResourceSnapshot fetches all the matching overrides which are attached to the selected resources.
 // TODO: to improve the performance, we can add the index on the placement field of the override snapshots.
 func FetchAllMatchingOverridesForResourceSnapshot(
@@ -50,22 +53,32 @@ func FetchAllMatchingOverridesForResourceSnapshot(
 	placementKey string,
 	masterResourceSnapshot placementv1beta1.ResourceSnapshotObj,
 ) ([]*placementv1beta1.ClusterResourceOverrideSnapshot, []*placementv1beta1.ResourceOverrideSnapshot, error) {
+	clusterOverrides := &placementv1beta1.ClusterResourceOverrideList{}
+	if err := c.List(ctx, clusterOverrides); err != nil {
+		return nil, nil, fmt.Errorf("list cluster resource overrides: %w", err)
+	}
+	resourceOverrides := &placementv1beta1.ResourceOverrideList{}
+	if err := c.List(ctx, resourceOverrides); err != nil {
+		return nil, nil, fmt.Errorf("list resource overrides: %w", err)
+	}
+
 	// fetch the cro and ro snapshot list first before finding the matched ones.
 	latestSnapshotLabelMatcher := client.MatchingLabels{
 		placementv1beta1.IsLatestSnapshotLabel: strconv.FormatBool(true),
 	}
-	croList := &placementv1beta1.ClusterResourceOverrideSnapshotList{}
-	if err := c.List(ctx, croList, latestSnapshotLabelMatcher); err != nil {
+	latestCROs := &placementv1beta1.ClusterResourceOverrideSnapshotList{}
+	if err := c.List(ctx, latestCROs, latestSnapshotLabelMatcher); err != nil {
 		klog.ErrorS(err, "Failed to list all the clusterResourceOverrideSnapshots")
 		return nil, nil, err
 	}
-	roList := &placementv1beta1.ResourceOverrideSnapshotList{}
-	if err := c.List(ctx, roList, latestSnapshotLabelMatcher); err != nil {
+	latestROs := &placementv1beta1.ResourceOverrideSnapshotList{}
+	if err := c.List(ctx, latestROs, latestSnapshotLabelMatcher); err != nil {
 		klog.ErrorS(err, "Failed to list all the resourceOverrideSnapshots")
 		return nil, nil, err
 	}
 
-	if len(croList.Items) == 0 && len(roList.Items) == 0 {
+	if len(latestCROs.Items) == 0 && len(latestROs.Items) == 0 &&
+		len(clusterOverrides.Items) == 0 && len(resourceOverrides.Items) == 0 {
 		return nil, nil, nil // no overrides and nothing to do
 	}
 
@@ -93,66 +106,71 @@ func FetchAllMatchingOverridesForResourceSnapshot(
 		}
 	}
 
-	filteredCRO := make([]*placementv1beta1.ClusterResourceOverrideSnapshot, 0, len(croList.Items))
-	filteredRO := make([]*placementv1beta1.ResourceOverrideSnapshot, 0, len(roList.Items))
-	for i := range croList.Items {
-		placementInOverride := croList.Items[i].Spec.OverrideSpec.Placement
-		if placementInOverride != nil && placementInOverride.Name != placementKey {
-			klog.V(2).InfoS("Skipping this override which was created for another placement", "clusterResourceOverride", klog.KObj(&croList.Items[i]), "placementInOverride", placementInOverride.Name, "placement", placementKey)
-			continue
+	filteredCRO := make([]*placementv1beta1.ClusterResourceOverrideSnapshot, 0, len(latestCROs.Items))
+	filteredRO := make([]*placementv1beta1.ResourceOverrideSnapshot, 0, len(latestROs.Items))
+	overridesWithLatestSnapshots := make(map[types.UID]bool, len(latestCROs.Items)+len(latestROs.Items))
+	for i := range latestCROs.Items {
+		snapshot := &latestCROs.Items[i]
+		if overrideRef := metav1.GetControllerOfNoCopy(snapshot); overrideRef != nil {
+			overridesWithLatestSnapshots[overrideRef.UID] = true
 		}
-
-		matched := false
-		for _, selector := range croList.Items[i].Spec.OverrideSpec.ClusterResourceSelectors {
-			croKey := placementv1beta1.ResourceIdentifier{
-				Group:   selector.Group,
-				Version: selector.Version,
-				Kind:    selector.Kind,
-				Name:    selector.Name,
-			}
-			if possibleCROs[croKey] {
-				filteredCRO = append(filteredCRO, &croList.Items[i])
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			klog.V(2).InfoS("ClusterResourceOverrideSnapshot has no selector that matches a selected resource or inner envelope resource in this placement", "clusterResourceOverride", klog.KObj(&croList.Items[i]), "placement", placementKey, "selectors", croList.Items[i].Spec.OverrideSpec.ClusterResourceSelectors)
+		if matchesClusterOverride(snapshot.Spec.OverrideSpec, placementKey, possibleCROs) {
+			filteredCRO = append(filteredCRO, snapshot)
 		}
 	}
-	for i := range roList.Items {
-		placementInOverride := roList.Items[i].Spec.OverrideSpec.Placement
-		if placementInOverride != nil {
-			placementKeyInOverride := placementInOverride.Name
-			if placementInOverride.Scope == placementv1beta1.NamespaceScoped {
-				placementKeyInOverride = controller.GetObjectKeyFromNamespaceName(roList.Items[i].Namespace, placementInOverride.Name)
-			}
-			if placementKeyInOverride != placementKey {
-				klog.V(2).InfoS("Skipping this override which was created for another placement", "resourceOverride", klog.KObj(&roList.Items[i]), "placementInOverride", placementKeyInOverride, "placement", placementKey)
-				continue
-			}
+	for i := range latestROs.Items {
+		snapshot := &latestROs.Items[i]
+		if overrideRef := metav1.GetControllerOfNoCopy(snapshot); overrideRef != nil {
+			overridesWithLatestSnapshots[overrideRef.UID] = true
 		}
+		if matchesResourceOverride(snapshot.Spec.OverrideSpec, snapshot.Namespace, placementKey, possibleROs) {
+			filteredRO = append(filteredRO, snapshot)
+		}
+	}
 
-		matched := false
-		for _, selector := range roList.Items[i].Spec.OverrideSpec.ResourceSelectors {
-			roKey := placementv1beta1.ResourceIdentifier{
-				Group:     selector.Group,
-				Version:   selector.Version,
-				Kind:      selector.Kind,
-				Namespace: roList.Items[i].Namespace,
-				Name:      selector.Name,
-			}
-			if possibleROs[roKey] {
-				filteredRO = append(filteredRO, &roList.Items[i])
-				matched = true
-				break
-			}
+	for i := range clusterOverrides.Items {
+		override := &clusterOverrides.Items[i]
+		if override.DeletionTimestamp.IsZero() && !overridesWithLatestSnapshots[override.UID] && matchesClusterOverride(override.Spec, placementKey, possibleCROs) {
+			return nil, nil, fmt.Errorf("%w: ClusterResourceOverride %s", ErrOverrideSnapshotNotReady, override.Name)
 		}
-		if !matched {
-			klog.V(2).InfoS("ResourceOverrideSnapshot has no selector that matches a selected resource or inner envelope resource in this placement", "resourceOverride", klog.KObj(&roList.Items[i]), "placement", placementKey, "selectors", roList.Items[i].Spec.OverrideSpec.ResourceSelectors)
+	}
+	for i := range resourceOverrides.Items {
+		override := &resourceOverrides.Items[i]
+		if override.DeletionTimestamp.IsZero() && !overridesWithLatestSnapshots[override.UID] && matchesResourceOverride(override.Spec, override.Namespace, placementKey, possibleROs) {
+			return nil, nil, fmt.Errorf("%w: ResourceOverride %s", ErrOverrideSnapshotNotReady, klog.KObj(override))
 		}
 	}
 	return filteredCRO, filteredRO, nil
+}
+
+func matchesClusterOverride(spec placementv1beta1.ClusterResourceOverrideSpec, placementKey string, candidates map[placementv1beta1.ResourceIdentifier]bool) bool {
+	if spec.Placement != nil && spec.Placement.Name != placementKey {
+		return false
+	}
+	for _, selector := range spec.ClusterResourceSelectors {
+		if candidates[placementv1beta1.ResourceIdentifier{Group: selector.Group, Version: selector.Version, Kind: selector.Kind, Name: selector.Name}] {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesResourceOverride(spec placementv1beta1.ResourceOverrideSpec, namespace, placementKey string, candidates map[placementv1beta1.ResourceIdentifier]bool) bool {
+	if ref := spec.Placement; ref != nil {
+		key := ref.Name
+		if ref.Scope == placementv1beta1.NamespaceScoped {
+			key = controller.GetObjectKeyFromNamespaceName(namespace, key)
+		}
+		if key != placementKey {
+			return false
+		}
+	}
+	for _, selector := range spec.ResourceSelectors {
+		if candidates[placementv1beta1.ResourceIdentifier{Group: selector.Group, Version: selector.Version, Kind: selector.Kind, Namespace: namespace, Name: selector.Name}] {
+			return true
+		}
+	}
+	return false
 }
 
 func collectOverrideCandidatesFromSelectedResource(

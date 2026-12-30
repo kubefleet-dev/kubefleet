@@ -33,6 +33,7 @@ import (
 
 	clusterv1beta1 "github.com/kubefleet-dev/kubefleet/apis/cluster/v1beta1"
 	placementv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils/overrider"
 	testinformer "github.com/kubefleet-dev/kubefleet/test/utils/informer"
 	"github.com/kubefleet-dev/kubefleet/test/utils/resource"
 )
@@ -304,12 +305,35 @@ func TestRecordOverrideSnapshots(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			cluster := &clusterv1beta1.MemberCluster{ObjectMeta: metav1.ObjectMeta{Name: clusterName}}
+			override := &placementv1beta1.ResourceOverride{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-ro", Namespace: namespace, UID: "override-uid"},
+				Spec:       tc.ro.Spec.OverrideSpec,
+			}
+			tc.ro.OwnerReferences = []metav1.OwnerReference{
+				*metav1.NewControllerRef(override, placementv1beta1.GroupVersion.WithKind(placementv1beta1.ResourceOverrideKind)),
+			}
+			pending := tc.ro.DeepCopy()
+			pending.Labels[placementv1beta1.IsLatestSnapshotLabel] = "false"
 			r := &Reconciler{
-				Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.snapshot, tc.ro, cluster).Build(),
+				Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.snapshot, override, cluster, pending).Build(),
 				InformerManager: &testinformer.FakeManager{
 					APIResources: map[schema.GroupVersionKind]bool{{Group: "apps", Version: "v1", Kind: "Deployment"}: true},
 				},
 			}
+			if err := r.recordOverrideSnapshots(context.Background(), tc.placement, tc.updateRun); !errors.Is(err, overrider.ErrOverrideSnapshotNotReady) || errors.Is(err, errStagedUpdatedAborted) {
+				t.Fatalf("recordOverrideSnapshots() = %v, want retryable snapshot-not-ready error", err)
+			}
+
+			deleting := override.DeepCopy()
+			now := metav1.Now()
+			deleting.DeletionTimestamp = &now
+			deleting.Finalizers = []string{placementv1beta1.OverrideFinalizer}
+			r.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.snapshot, deleting, cluster, pending).Build()
+			if err := r.recordOverrideSnapshots(context.Background(), tc.placement, tc.updateRun); err != nil {
+				t.Fatalf("recordOverrideSnapshots() with a deleting override = %v, want no error", err)
+			}
+
+			r.Client = fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.snapshot, override, cluster, tc.ro).Build()
 			if err := r.recordOverrideSnapshots(context.Background(), tc.placement, tc.updateRun); err != nil {
 				t.Fatalf("recordOverrideSnapshots() = %v, want no error", err)
 			}
